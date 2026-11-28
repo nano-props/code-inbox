@@ -18,14 +18,15 @@ export interface History {
 }
 
 async function request<T>(path: string, body?: object): Promise<T> {
+  const multipart = body instanceof FormData
   const response = await fetch(
     '/api' + path,
     body === undefined
       ? undefined
       : {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          headers: multipart ? { 'X-Inbox-Upload': '1' } : { 'Content-Type': 'application/json' },
+          body: multipart ? body : JSON.stringify(body),
         },
   ).catch(() => {
     throw new AppError('networkError')
@@ -63,8 +64,16 @@ export const api = {
     request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived)),
   history: (workspace: string, id: string, cursor?: string) =>
     request<History>(inWorkspace(threadPath(id), workspace, cursor)),
-  send: (workspace: string, text: string, threadId?: string) =>
-    request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId }),
+  send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[]) => {
+    if (!files.length) {
+      return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId })
+    }
+    const body = new FormData()
+    body.set('text', text)
+    if (threadId) body.set('threadId', threadId)
+    for (const file of files) body.append('files', file)
+    return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages/with-attachments', workspace), body)
+  },
   interrupt: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
   rename: (workspace: string, id: string, name: string) =>
     request(inWorkspace(threadPath(id) + '/name', workspace), { name }),

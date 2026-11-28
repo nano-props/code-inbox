@@ -15,6 +15,8 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>
 }
 
+export class CodexRequestError extends Error {}
+
 export function startCodex(cwd: string) {
   const child = execa(process.env.INBOX_CODEX_BIN || 'codex', ['app-server', '--listen', 'stdio://'], {
     cwd,
@@ -60,7 +62,7 @@ export function startCodex(cwd: string) {
     if (!request) return
     pending.delete(message.id)
     clearTimeout(request.timer)
-    if (message.error) request.reject(new Error(message.error.message))
+    if (message.error) request.reject(new CodexRequestError(message.error.message))
     else request.resolve(message.result)
   })
 

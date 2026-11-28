@@ -10,6 +10,7 @@ import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
 import type { ThreadAction } from '../shared/chat.ts'
+import { attachmentLimitError, maxAttachmentBatchBytes } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
 import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
@@ -22,19 +23,21 @@ const port = Number(process.env.INBOX_PORT || '4310')
 const configuredPassword = process.env.INBOX_PASSWORD
 const password = configuredPassword || randomBytes(24).toString('base64url')
 const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
+const dataDir = resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.codex-inbox'))
+const attachmentRoute = '/api/messages/with-attachments'
 // Bun mounts an embedded directory under its basename in the compiled executable.
 const webRoot = resolve(import.meta.dirname, Bun.embeddedFiles.length ? 'web' : '../../dist/web')
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid INBOX_PORT')
 
 const registry = await openWorkspaces(
-  resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.codex-inbox')),
+  dataDir,
   workspace,
   Boolean(process.env.INBOX_WORKSPACE),
 )
 const app = new Hono()
 const auth = inboxAuth(password)
 const codex = startCodex(workspace)
-const chat = conversations(codex)
+const chat = conversations(codex, resolve(dataDir, 'uploads'))
 
 function requestWorkspace(c: Context) {
   const selected = registry.get(c.req.query('workspace'))
@@ -92,12 +95,19 @@ if (!shutdown.signal.aborted) {
     c.header('Cache-Control', 'no-store')
     const site = c.req.header('Sec-Fetch-Site')
     if (site === 'cross-site' || site === 'same-site') return c.json({ error: 'Cross-site request' }, 403)
-    if (c.req.method !== 'GET' && !c.req.header('Content-Type')?.startsWith('application/json')) {
-      return c.json({ error: 'Expected JSON request' }, 415)
+    if (c.req.method !== 'GET') {
+      const contentType = c.req.header('Content-Type')?.toLowerCase()
+      if (c.req.path === attachmentRoute) {
+        if (c.req.header('X-Inbox-Upload') !== '1') return c.json({ error: 'Missing upload request header' }, 403)
+        if (!contentType?.startsWith('multipart/form-data;')) return c.json({ error: 'Expected multipart request' }, 415)
+      } else if (!contentType?.startsWith('application/json')) {
+        return c.json({ error: 'Expected JSON request' }, 415)
+      }
     }
     await next()
   })
-  app.use('/api/*', bodyLimit({ maxSize: 150_000 }))
+  const jsonLimit = bodyLimit({ maxSize: 150_000 })
+  app.use('/api/*', (c, next) => (c.req.path === attachmentRoute ? next() : jsonLimit(c, next)))
   app.get('/api/auth', (c) => c.json({ required: true, signedIn: auth.authenticated(c) }))
   app.post('/api/auth/login', async (c) => {
     const input = await c.req.json().catch(() => null)
@@ -153,6 +163,25 @@ if (!shutdown.signal.aborted) {
       throw new AppError('invalidMessage')
     }
     return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text))
+  })
+  app.post(attachmentRoute, bodyLimit({
+    maxSize: maxAttachmentBatchBytes + 256 * 1024,
+    onError: () => { throw new AppError('attachmentsTooLarge', 413) },
+  }), async (c) => {
+    const { path } = requestWorkspace(c)
+    const body = await c.req.formData().catch(() => null)
+    if (!body) throw new AppError('invalidAttachments')
+    const files = body.getAll('files')
+    if (!files.length || !files.every((file) => file instanceof File)) throw new AppError('invalidAttachments')
+    const limit = attachmentLimitError(files)
+    if (limit) throw new AppError(limit, 413)
+
+    const text = body.get('text') ?? ''
+    const threadId = body.get('threadId') ?? undefined
+    if (typeof text !== 'string' || text.trim().length > 32_000 || (threadId !== undefined && typeof threadId !== 'string')) {
+      throw new AppError('invalidMessage')
+    }
+    return c.json(await chat.send(path, threadId, text.trim(), files))
   })
   app.post('/api/threads/:id/interrupt', async (c) => {
     await chat.interrupt(requestWorkspace(c).path, c.req.param('id'))

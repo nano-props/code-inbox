@@ -2,6 +2,7 @@ import { t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { LoaderCircle, MessageCircle, Terminal } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
+import { AttachmentChips } from './AttachmentChips.tsx'
 import { MessageBody } from './MessageBody.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
 
@@ -29,8 +30,8 @@ export const ChatTranscript = defineComponent({
     )
     watch(
       () => inbox.pendingMessage,
-      (text) => {
-        if (text) void scrollDown()
+      (message) => {
+        if (message) void scrollDown()
       },
     )
     watch(messageList, (element, _, onCleanup) => {
@@ -101,18 +102,20 @@ export const ChatTranscript = defineComponent({
                     </span>
                   )}
                   <div class="bubble">
-                    <MessageBody message={message} />
+                    {!!message.attachments?.length && <AttachmentChips names={message.attachments} />}
+                    {message.text && <MessageBody message={message} />}
                   </div>
                 </article>
               ))}
-              {inbox.pendingMessage &&
-                !inbox.messages.some((message) =>
-                  inbox.live.turn?.messages.some(
-                    (entry) => entry.id === message.id && entry.role === 'user' && entry.text === inbox.pendingMessage,
-                  ),
-                ) && (
+              {inbox.pendingMessage && (
+                inbox.live.turn?.id === inbox.pendingMessage.previousTurnId ||
+                !inbox.live.turn?.messages.some((message) => message.role === 'user')
+              ) && (
                   <article class="message user pending" aria-label={t('sending')}>
-                    <div class="bubble">{inbox.pendingMessage}</div>
+                    <div class="bubble">
+                      {inbox.pendingMessage.attachments.length > 0 && <AttachmentChips names={inbox.pendingMessage.attachments} />}
+                      {inbox.pendingMessage.text}
+                    </div>
                   </article>
                 )}
               {inbox.active && (

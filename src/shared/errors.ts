@@ -5,6 +5,10 @@ export const appErrors = {
   workspaceUnavailable: 'The server cannot open that directory',
   workspaceNotFound: 'Workspace not found',
   invalidMessage: 'Enter a message of up to 32,000 characters',
+  invalidAttachments: 'Select valid files to attach',
+  tooManyAttachments: 'Attach up to 5 files per message',
+  attachmentTooLarge: 'Each attachment must be 5 MiB or smaller',
+  attachmentsTooLarge: 'Attachments must total 12 MiB or less',
   invalidTitle: 'Enter a title of up to 120 characters',
   invalidApproval: 'Invalid approval decision',
   wrongWorkspace: 'Conversation is outside this workspace',
@@ -23,7 +27,7 @@ export function isAppErrorCode(value: unknown): value is AppErrorCode {
 export class AppError extends Error {
   constructor(
     readonly code: AppErrorCode,
-    readonly status: 400 | 401 | 404 | 502 = 400,
+    readonly status: 400 | 401 | 404 | 413 | 502 = 400,
   ) {
     super(appErrors[code])
   }

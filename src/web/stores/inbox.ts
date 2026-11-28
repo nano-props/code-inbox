@@ -1,7 +1,9 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
 import type { LiveThread, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog } from '../../shared/chat.ts'
+import { attachmentLimitError, attachmentName } from '../../shared/attachments.ts'
+import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import { asError, t } from '../i18n/index.ts'
 import { preference, remember } from './preferences.ts'
@@ -40,9 +42,10 @@ export const useInbox = defineStore('inbox', () => {
   const turnCursor = ref<string | null>(null)
   const live = ref<LiveThread>({ approvals: [], revision: 0 })
   const draft = ref('')
-  const pending = ref<{ version: number; text: string }>()
+  const draftFiles = shallowRef<File[]>([])
+  const pending = ref<{ version: number; text: string; attachments: string[]; previousTurnId?: string }>()
   const navigation = ref(0)
-  const pendingMessage = computed(() => (pending.value?.version === navigation.value ? pending.value.text : ''))
+  const pendingMessage = computed(() => pending.value?.version === navigation.value ? pending.value : undefined)
   const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
   const error = ref<Error | null>(null)
   const sending = ref(false)
@@ -55,8 +58,10 @@ export const useInbox = defineStore('inbox', () => {
   let lifecycle = 0
 
   const active = computed(() => live.value.turn?.status === 'inProgress')
+  const canSend = computed(() => Boolean(activeWorkspaceId.value && !showArchived.value && !sending.value
+    && !active.value && !loading.value && (draft.value.trim() || draftFiles.value.length)))
   const allTurns = computed(() => byId([...turns.value, ...(live.value.turn ? [live.value.turn] : [])]))
-  const messages = computed(() => allTurns.value.flatMap((turn) => turn.messages).filter((message) => message.text))
+  const messages = computed(() => allTurns.value.flatMap((turn) => turn.messages).filter((message) => message.text || message.attachments?.length))
   const threadTitle = computed(() => (
     selected.value ? titleFor(selected.value) : t(showArchived.value ? 'archivedConversations' : 'newConversation')
   ))
@@ -96,6 +101,7 @@ export const useInbox = defineStore('inbox', () => {
     turns.value = []
     turnCursor.value = null
     draft.value = ''
+    draftFiles.value = []
     error.value = null
     loading.value = Boolean(id)
     loadingOlder.value = false
@@ -245,19 +251,37 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
+  function attachFiles(files: readonly File[]) {
+    if (!files.length || !activeWorkspaceId.value || showArchived.value || sending.value) return
+    const next = [...draftFiles.value, ...files]
+    const limit = attachmentLimitError(next)
+    if (limit) {
+      error.value = new AppError(limit)
+      return
+    }
+    draftFiles.value = next
+    error.value = null
+  }
+
+  function removeAttachment(index: number) {
+    draftFiles.value = draftFiles.value.filter((_, position) => position !== index)
+  }
+
   async function send() {
+    if (!canSend.value) return
     const text = draft.value.trim()
-    if (!activeWorkspaceId.value || showArchived.value || !text || sending.value || active.value || loading.value) return
+    const files = draftFiles.value
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
     const version = navigation.value
     const run = lifecycle
     sending.value = true
-    pending.value = { version, text }
+    pending.value = { version, text, attachments: files.map((file) => attachmentName(file.name)), previousTurnId: live.value.turn?.id }
     draft.value = ''
+    draftFiles.value = []
     error.value = null
     try {
-      const result = await api.send(workspaceId, text, id ?? undefined)
+      const result = await api.send(workspaceId, text, id ?? undefined, files)
       if (run !== lifecycle) return
       if (
         !id &&
@@ -282,6 +306,7 @@ export const useInbox = defineStore('inbox', () => {
     } catch (cause) {
       if (version === navigation.value) {
         if (!draft.value) draft.value = text
+        draftFiles.value = files
         error.value = asError(cause)
       }
     } finally {
@@ -418,6 +443,7 @@ export const useInbox = defineStore('inbox', () => {
     turns.value = []
     live.value = { approvals: [], revision: 0 }
     draft.value = ''
+    draftFiles.value = []
     pending.value = undefined
     sending.value = false
     loading.value = false
@@ -475,6 +501,10 @@ export const useInbox = defineStore('inbox', () => {
     turnCursor,
     live,
     draft,
+    draftFiles,
+    attachFiles,
+    removeAttachment,
+    canSend,
     pending,
     navigation,
     connection,

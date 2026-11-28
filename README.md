@@ -45,7 +45,7 @@ then `bun run start`.
 | Setting | Default |
 | --- | --- |
 | `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
-| `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores the workspace registry in `workspaces.json`. |
+| `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores `workspaces.json` and uploaded message attachments. |
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
 | `INBOX_CODEX_BIN` | `codex` from PATH |
@@ -70,3 +70,9 @@ access to the same backend Codex account and workspace picker. The UI supports t
 stopping replies, renaming conversations, and command/file change approvals.
 Use a conversation's row menu to archive or permanently delete it. The archived conversations
 view lets you read and restore archived threads. Permanent deletion includes spawned child threads.
+
+To attach files, use the paperclip, drop files onto the composer, or paste a screenshot. Files are
+sent with the message, with or without text. Each message accepts up to 5 files, 5 MiB per file and
+12 MiB total. PNG, JPEG and WebP images are sent as image inputs. Codex reads other attachments
+from their saved paths in `INBOX_DATA_DIR/uploads`, where files are kept for follow-up turns.
+Inbox keeps these copies separately from conversation history, including after a conversation is deleted.

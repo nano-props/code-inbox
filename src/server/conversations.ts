@@ -1,12 +1,16 @@
 import type { Approval, LiveThread, Message, Page, Thread, ThreadAction, Turn } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
+import { attachmentName } from '../shared/attachments.ts'
+import { messagePreview, prepareMessage, readAttachmentText } from './attachments.ts'
+import type { TextElement } from './attachments.ts'
+import { CodexRequestError } from './codex.ts'
 import type { Codex } from './codex.ts'
 
 interface CodexItem {
   id: string
   type: string
   text?: string
-  content?: { type: string; text?: string }[]
+  content?: { type: string; text?: string; text_elements?: TextElement[] }[]
 }
 
 interface CodexTurn {
@@ -16,33 +20,38 @@ interface CodexTurn {
   error?: { message: string } | null
 }
 
-function chatMessage(item: CodexItem): Message | undefined {
+function chatMessage(item: CodexItem, uploadDir: string): Message | undefined {
   if (item.type === 'agentMessage') {
     return { id: item.id, role: 'assistant', text: item.text ?? '' }
   }
   if (item.type === 'userMessage') {
+    const parts = (item.content ?? []).filter((part) => part.type === 'text').map((part) =>
+      readAttachmentText(part.text ?? '', part.text_elements, uploadDir),
+    )
+    const attachments = parts.flatMap((part) => part.attachments ?? [])
     return {
       id: item.id,
       role: 'user',
-      text: item.content?.filter((part) => part.type === 'text').map((part) => part.text).join('\n') ?? '',
+      text: parts.map((part) => part.text).join('\n'),
+      ...(attachments.length ? { attachments } : {}),
     }
   }
 }
 
-function threadSummary({ id, name, preview, cwd, updatedAt }: Thread): Thread {
-  return { id, name, preview, cwd, updatedAt }
+function threadSummary({ id, name, preview, cwd, updatedAt }: Thread, uploadDir: string): Thread {
+  return { id, name, preview: messagePreview(preview, uploadDir), cwd, updatedAt }
 }
 
-function chatTurn(turn: CodexTurn): Turn {
+function chatTurn(turn: CodexTurn, uploadDir: string): Turn {
   return {
     id: turn.id,
     status: turn.status,
-    messages: turn.items.flatMap((item) => chatMessage(item) ?? []),
+    messages: turn.items.flatMap((item) => chatMessage(item, uploadDir) ?? []),
     error: turn.error?.message,
   }
 }
 
-export function conversations(codex: Codex) {
+export function conversations(codex: Codex, uploadDir: string) {
   const runtimes = new Map<string, LiveThread>()
   const subscribers = new Set<(threadId: string) => void>()
   const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
@@ -135,12 +144,12 @@ export function conversations(codex: Codex) {
     if (!managed.has(threadId)) return
     switch (method) {
       case 'turn/started':
-        update(threadId, { ...live(threadId), turn: chatTurn(event.turn) })
+        update(threadId, { ...live(threadId), turn: chatTurn(event.turn, uploadDir) })
         break
       case 'turn/completed': {
         freshThreads.delete(threadId)
         const state = live(threadId)
-        const turn = chatTurn(event.turn)
+        const turn = chatTurn(event.turn, uploadDir)
         const messages = new Map(state.turn?.id === turn.id ? state.turn.messages.map((message) => [message.id, message]) : [])
         for (const message of turn.messages) messages.set(message.id, message)
         for (const approval of state.approvals) approvals.delete(approval.id)
@@ -156,7 +165,7 @@ export function conversations(codex: Codex) {
         break
       }
       case 'item/completed': {
-        const message = chatMessage(event.item)
+        const message = chatMessage(event.item, uploadDir)
         if (message && event.turnId) updateMessage(threadId, event.turnId, message)
         break
       }
@@ -178,7 +187,7 @@ export function conversations(codex: Codex) {
   async function read(workspace: string, threadId: string) {
     const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId })
     if (thread.cwd !== workspace) throw new AppError('wrongWorkspace', 502)
-    return threadSummary(thread)
+    return threadSummary(thread, uploadDir)
   }
 
   async function isArchived(workspace: string, threadId: string) {
@@ -188,7 +197,7 @@ export function conversations(codex: Codex) {
     return data.some((thread) => thread.id === threadId)
   }
 
-  async function send(workspace: string, threadId: string | undefined, text: string) {
+  async function send(workspace: string, threadId: string | undefined, text: string, files: readonly File[] = []) {
     const resume = Boolean(threadId)
     const thread = threadId
       ? await read(workspace, threadId)
@@ -199,21 +208,26 @@ export function conversations(codex: Codex) {
       throw new AppError('replyRunning', 502)
     }
 
-    const summary = threadSummary(thread)
+    const summary = threadSummary(thread, uploadDir)
     if (!resume) {
-      summary.preview = text
+      summary.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
       freshThreads.set(threadId, summary)
     }
     starting.add(threadId)
     managed.set(threadId, workspace)
     try {
       if (resume) await codex.request('thread/resume', { ...options, cwd: workspace, threadId, excludeTurns: true })
+      const { input, discard } = await prepareMessage(uploadDir, text, files)
       const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
         threadId,
-        input: [{ type: 'text', text, text_elements: [] }],
+        input,
+      }).catch(async (error: unknown) => {
+        // A timeout or transport failure may occur after Codex accepted the turn.
+        if (error instanceof CodexRequestError) await discard?.().catch(() => {})
+        throw error
       })
       const existing = live(threadId)
-      if (existing.turn?.id !== turn.id) update(threadId, { ...existing, turn: chatTurn(turn) })
+      if (existing.turn?.id !== turn.id) update(threadId, { ...existing, turn: chatTurn(turn, uploadDir) })
       return { thread: summary, live: live(threadId) }
     } catch (error) {
       if (!resume) freshThreads.delete(threadId)
@@ -233,7 +247,7 @@ export function conversations(codex: Codex) {
         cwd: workspace, sourceKinds: ['cli', 'vscode', 'appServer'], modelProviders: [],
         sortKey: 'updated_at', limit: 40, cursor, archived,
       })
-      const data = page.data.map(threadSummary)
+      const data = page.data.map((thread) => threadSummary(thread, uploadDir))
       if (!archived && !cursor) {
         const storedIds = new Set(data.map((thread) => thread.id))
         data.unshift(...[...freshThreads.values()].reverse().filter((thread) => thread.cwd === workspace && !storedIds.has(thread.id)))
@@ -259,7 +273,7 @@ export function conversations(codex: Codex) {
         return { data: stored.thread.turns.toReversed(), nextCursor: null }
       })
       const [page, archived] = await Promise.all([historyPage, isArchived(workspace, threadId)])
-      return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId), archived }
+      return { thread, turns: page.data.map((turn) => chatTurn(turn, uploadDir)), nextCursor: page.nextCursor, live: live(threadId), archived }
     },
     send,
     async interrupt(workspace: string, threadId: string) {
