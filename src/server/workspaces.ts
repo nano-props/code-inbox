@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type { Workspace, WorkspaceOrderEdge } from '../shared/chat.ts'
 
 export async function workspacePath(input: string) {
@@ -12,6 +12,7 @@ export async function workspacePath(input: string) {
 }
 
 export async function openWorkspaces(dataDir: string, initialPath: string, pinInitial: boolean) {
+  const home = homedir()
   const filename = join(dataDir, 'workspaces.json')
   const data = await readFile(filename, 'utf8').catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
@@ -86,9 +87,18 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     return (pinInitial ? entries.find((entry) => entry.path === initialPath) : undefined) ?? entries[0]
   }
 
+  function catalog() {
+    const workspaces = entries.map(({ id, path }) => {
+      const fromHome = relative(home, path)
+      if (isAbsolute(fromHome) || fromHome === '..' || fromHome.startsWith(`..${sep}`)) return { id, path }
+      return { id, path, displayPath: fromHome ? `~${sep}${fromHome}` : '~' }
+    })
+    return { workspaces, defaultId: defaultWorkspace()?.id ?? null }
+  }
+
   if (!data) await add(initialPath)
   return {
-    catalog: () => ({ workspaces: [...entries], defaultId: defaultWorkspace()?.id ?? null }),
+    catalog,
     get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace()),
     add,
     remove,

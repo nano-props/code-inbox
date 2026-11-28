@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref } from 'vue'
-import { ArrowDownToLine, ArrowUpToLine, Folder, MoreHorizontal, Plus, X } from '@lucide/vue'
+import { ArrowDownToLine, ArrowUpToLine, Folder, Info, MoreHorizontal, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -36,6 +36,7 @@ export const WorkspaceNavigation = defineComponent({
     const saving = ref(false)
     const changing = ref(false)
     const rowError = ref<Error | null>(null)
+    const detailsId = ref<string>()
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -114,8 +115,12 @@ export const WorkspaceNavigation = defineComponent({
     async function move(id: string, edge: WorkspaceOrderEdge) {
       if (!await changeWorkspace(() => inbox.moveWorkspace(id, edge))) return
       await nextTick()
+      workspaceMenu(id)?.focus()
+    }
+
+    function workspaceMenu(id: string) {
       const index = inbox.workspaces.findIndex((workspace) => workspace.id === id)
-      list.value?.querySelectorAll<HTMLButtonElement>('.workspace-menu-trigger')[index]?.focus()
+      return list.value?.querySelectorAll<HTMLButtonElement>('.workspace-menu-trigger')[index]
     }
 
     return () => (
@@ -196,8 +201,8 @@ export const WorkspaceNavigation = defineComponent({
                 class={['workspace-row', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
                 type="button"
                 aria-current={inbox.activeWorkspaceId === workspace.id ? 'true' : undefined}
-                aria-description={workspace.path}
-                title={workspace.path}
+                aria-description={workspace.displayPath ?? workspace.path}
+                title={workspace.displayPath ?? workspace.path}
                 onClick={() => inbox.switchWorkspace(workspace.id)}
                 onKeydown={(event) => navigateWorkspace(event, index)}
               >
@@ -216,8 +221,18 @@ export const WorkspaceNavigation = defineComponent({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuPortal>
-                  <DropdownMenuContent class="sidebar-action-menu" align="end" sideOffset={4}>
+                  <DropdownMenuContent
+                    class="sidebar-action-menu"
+                    align="end"
+                    sideOffset={4}
+                    onCloseAutoFocus={(event) => {
+                      if (detailsId.value === workspace.id) event.preventDefault()
+                    }}
+                  >
                     <ScrollArea class="menu-scroll">
+                      <DropdownMenuItem class="sidebar-action-item" onSelect={() => (detailsId.value = workspace.id)}>
+                        <Info size={15} aria-hidden="true" /> {t('details')}
+                      </DropdownMenuItem>
                       <DropdownMenuItem class="sidebar-action-item" disabled={changing.value || index === 0}
                         onSelect={() => void move(workspace.id, 'first')}>
                         <ArrowUpToLine size={15} aria-hidden="true" /> {t('moveWorkspaceFirst')}
@@ -235,6 +250,42 @@ export const WorkspaceNavigation = defineComponent({
                   </DropdownMenuContent>
                 </DropdownMenuPortal>
               </DropdownMenuRoot>
+              <DialogRoot
+                open={detailsId.value === workspace.id}
+                onUpdate:open={(open) => { if (!open) detailsId.value = undefined }}
+              >
+                <DialogPortal>
+                  <DialogOverlay class="settings-overlay" />
+                  <DialogContent
+                    class="settings"
+                    onCloseAutoFocus={(event) => {
+                      event.preventDefault()
+                      workspaceMenu(workspace.id)?.focus()
+                    }}
+                  >
+                    <header class="settings-heading">
+                      <DialogTitle>{t('workspaceDetails')}</DialogTitle>
+                      <DialogClose asChild>
+                        <button class="icon-button" type="button" aria-label={t('closeWorkspaceDetails')}>
+                          <X size={17} aria-hidden="true" />
+                        </button>
+                      </DialogClose>
+                    </header>
+                    <ScrollArea class="dialog-scroll">
+                      <DialogDescription as="dl" class="workspace-details">
+                        <div>
+                          <dt>{t('workspaceName')}</dt>
+                          <dd>{folderName(workspace.path)}</dd>
+                        </div>
+                        <div>
+                          <dt>{t('workspaceDirectory')}</dt>
+                          <dd><code title={workspace.path}>{workspace.displayPath ?? workspace.path}</code></dd>
+                        </div>
+                      </DialogDescription>
+                    </ScrollArea>
+                  </DialogContent>
+                </DialogPortal>
+              </DialogRoot>
             </li>
           ))}
         </ul>

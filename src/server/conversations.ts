@@ -1,4 +1,4 @@
-import type { Approval, FileChange, LiveThread, Message, Page, PlanStep, Thread, ThreadAction, Turn, TurnActivity } from '../shared/chat.ts'
+import type { Approval, FileChange, LiveThread, Message, ModelCatalog, ModelOption, Page, PlanStep, SendOptions, Thread, ThreadAction, Turn, TurnActivity } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import { attachmentName } from '../shared/attachments.ts'
 import { activityFromItems, appendSummary, mergeActivity, readActivityItem, readFileChanges } from './activity.ts'
@@ -21,6 +21,21 @@ interface CodexTurn {
   error?: { message: string } | null
 }
 
+interface CodexModel {
+  model: string
+  displayName: string
+  hidden?: boolean
+  isDefault?: boolean
+  supportedReasoningEfforts?: { reasoningEffort: string }[]
+  defaultReasoningEffort?: string
+}
+
+interface ThreadSettings {
+  model?: string
+  modelProvider?: string
+  reasoningEffort?: string | null
+}
+
 function chatMessage(item: CodexItem, uploadDir: string): Message | undefined {
   if (item.type === 'agentMessage') {
     return { id: item.id, role: 'assistant', text: item.text ?? '' }
@@ -39,8 +54,12 @@ function chatMessage(item: CodexItem, uploadDir: string): Message | undefined {
   }
 }
 
-function threadSummary({ id, name, preview, cwd, updatedAt }: Thread, uploadDir: string): Thread {
-  return { id, name, preview: messagePreview(preview, uploadDir), cwd, updatedAt }
+function threadSummary({ id, name, preview, cwd, updatedAt, model, modelProvider, reasoningEffort }: Thread, uploadDir: string): Thread {
+  return {
+    id, name, preview: messagePreview(preview, uploadDir), cwd, updatedAt,
+    ...(model && { model }), ...(modelProvider && { modelProvider }),
+    ...(reasoningEffort && { reasoningEffort }),
+  }
 }
 
 function chatTurn(turn: CodexTurn, uploadDir: string): Turn {
@@ -67,7 +86,6 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   const freshThreads = new Map<string, Thread>()
   const managed = new Map<string, string>()
   let revision = 0
-  const options = { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
   const changeNotifications = new Map<string, ThreadAction>([
     ['thread/archived', 'archive'],
     ['thread/unarchived', 'unarchive'],
@@ -270,7 +288,11 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     return data.some((thread) => thread.id === threadId)
   }
 
-  async function send(workspace: string, threadId: string | undefined, text: string, files: readonly File[] = []) {
+  async function send(
+    workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
+    { model, effort, approvalPolicy = 'on-request' }: SendOptions = {},
+  ) {
+    const options = { sandbox: 'workspace-write', approvalPolicy }
     const existingThread = threadId ? await read(workspace, threadId) : undefined
     if (existingThread) {
       const id = existingThread.id
@@ -287,17 +309,38 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       discard = prepared.discard
       if (thread) {
         managed.set(thread.id, workspace)
-        await codex.request('thread/resume', { ...options, cwd: workspace, threadId: thread.id, excludeTurns: true })
+        const resumed = await codex.request<ThreadSettings>(
+          'thread/resume', { ...options, cwd: workspace, threadId: thread.id, excludeTurns: true },
+        )
+        thread.model ??= resumed.model
+        thread.modelProvider ??= resumed.modelProvider
+        thread.reasoningEffort ??= resumed.reasoningEffort ?? undefined
       } else {
-        const started = await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })
-        thread = threadSummary(started.thread, uploadDir)
+        const started = await codex.request<ThreadSettings & { thread: Thread }>(
+          'thread/start', { ...options, cwd: workspace, model },
+        )
+        thread = threadSummary({
+          ...started.thread,
+          model: started.model ?? started.thread.model,
+          modelProvider: started.modelProvider ?? started.thread.modelProvider,
+          reasoningEffort: started.reasoningEffort ?? started.thread.reasoningEffort,
+        }, uploadDir)
         thread.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
         freshThreads.set(thread.id, thread)
         starting.add(thread.id)
         managed.set(thread.id, workspace)
       }
       turnRequested = true
-      const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', { threadId: thread.id, input: prepared.input })
+      const inheritedEffort = existingThread && (!model || model === thread.model) ? thread.reasoningEffort : undefined
+      const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
+        threadId: thread.id, input: prepared.input,
+        model: existingThread ? model ?? thread.model : undefined,
+        effort: effort ?? inheritedEffort,
+        approvalPolicy,
+      })
+      if (existingThread && model && model !== thread.model) thread.reasoningEffort = undefined
+      if (existingThread && model) thread.model = model
+      if (effort) thread.reasoningEffort = effort
       const state = live(thread.id)
       if (state.turn?.id !== turn.id) update(thread.id, { ...state, turn: chatTurn(turn, uploadDir) })
       return { thread, live: live(thread.id) }
@@ -316,6 +359,31 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     subscribers,
     threadChanges,
     workspaceFor: (threadId: string) => managed.get(threadId),
+    async models(workspace: string, provider?: string): Promise<ModelCatalog> {
+      const config = provider ? undefined : (await codex.request<{
+        config: { model?: string | null; model_provider?: string | null; model_reasoning_effort?: string | null }
+      }>('config/read', { cwd: workspace })).config
+      const models = new Map<string, ModelOption>()
+      let defaultModel = config?.model ?? null
+      let cursor: string | null = null
+      do {
+        const page: Page<CodexModel> = await codex.request('model/list', {
+          modelProvider: provider ?? config?.model_provider ?? undefined, includeHidden: false, cursor,
+        })
+        for (const { model, displayName, hidden, isDefault, supportedReasoningEfforts, defaultReasoningEffort } of page.data) {
+          if (isDefault) defaultModel ??= model
+          if (!hidden) models.set(model, {
+            model, displayName, defaultReasoningEffort,
+            reasoningEfforts: [...new Set(supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort))],
+          })
+        }
+        cursor = page.nextCursor
+      } while (cursor)
+      return {
+        models: [...models.values()], defaultModel,
+        defaultReasoningEffort: config?.model_reasoning_effort ?? (defaultModel ? models.get(defaultModel)?.defaultReasoningEffort : undefined) ?? null,
+      }
+    },
     async list(workspace: string, cursor?: string, archived = false) {
       const page = await codex.request<Page<Thread>>('thread/list', {
         cwd: workspace, sourceKinds: ['cli', 'vscode', 'appServer'], modelProviders: [],

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
-import type { LiveThread, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
+import type { ApprovalPolicy, GenerationOptions, LiveThread, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { attachmentLimitError, attachmentName } from '../../shared/attachments.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
@@ -17,9 +17,11 @@ const draftKey = (workspaceId: string, threadId: string | null) => workspaceId +
 interface Draft {
   text: string
   files: File[]
+  generation?: GenerationOptions
 }
 
 const emptyDraft: Draft = { text: '', files: [] }
+const defaultGeneration: Readonly<GenerationOptions> = {}
 
 function inboxLocation(
   workspaceId: string,
@@ -39,6 +41,8 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
+  const withoutApprovals = shallowReactive(new Set<string>())
+  const approvalPolicy = computed<ApprovalPolicy>(() => withoutApprovals.has(activeWorkspaceId.value) ? 'never' : 'on-request')
   let currentCatalog: WorkspaceCatalog | undefined
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
@@ -62,8 +66,17 @@ export const useInbox = defineStore('inbox', () => {
     },
   })
   const draftFiles = computed(() => currentDraft.value.files)
-  const pending = ref<{ key: string; version: number; text: string; attachments: string[]; previousTurnId?: string }>()
+  const pending = ref<{
+    key: string; version: number; text: string; attachments: string[]; generation?: GenerationOptions; previousTurnId?: string
+  }>()
   const draftSending = computed(() => pending.value?.key === currentDraftKey.value)
+  const draftGeneration = computed({
+    get: () => (draftSending.value ? pending.value?.generation : currentDraft.value.generation) ?? defaultGeneration,
+    set: (generation: GenerationOptions) => {
+      if (draftSending.value || active.value || loading.value) return
+      saveDraft(currentDraftKey.value, { ...currentDraft.value, generation })
+    },
+  })
   const navigation = ref(0)
   const pendingMessage = computed(() => pending.value?.version === navigation.value ? pending.value : undefined)
   const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
@@ -87,7 +100,7 @@ export const useInbox = defineStore('inbox', () => {
   ))
 
   function saveDraft(key: string, value: Draft) {
-    if (value.text || value.files.length) drafts.set(key, value)
+    if (value.text || value.files.length || value.generation?.model || value.generation?.effort) drafts.set(key, value)
     else drafts.delete(key)
   }
 
@@ -230,6 +243,16 @@ export const useInbox = defineStore('inbox', () => {
     for (const key of drafts.keys()) {
       if (!open.has(key.slice(0, key.indexOf('/')))) drafts.delete(key)
     }
+    for (const id of withoutApprovals) {
+      if (!open.has(id)) withoutApprovals.delete(id)
+    }
+  }
+
+  function setApprovalPolicy(policy: ApprovalPolicy) {
+    const id = activeWorkspaceId.value
+    if (!id || active.value || draftSending.value || loading.value) return
+    if (policy === 'never') withoutApprovals.add(id)
+    else withoutApprovals.delete(id)
   }
 
   async function closeWorkspace(id: string) {
@@ -299,14 +322,18 @@ export const useInbox = defineStore('inbox', () => {
     const files = original.files
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
+    const options = { ...original.generation, approvalPolicy: approvalPolicy.value }
     const version = navigation.value
     const run = lifecycle
     sending.value = true
-    pending.value = { key, version, text, attachments: files.map((file) => attachmentName(file.name)), previousTurnId: live.value.turn?.id }
+    pending.value = {
+      key, version, text, attachments: files.map((file) => attachmentName(file.name)),
+      generation: original.generation, previousTurnId: live.value.turn?.id,
+    }
     drafts.delete(key)
     error.value = null
     try {
-      const result = await api.send(workspaceId, text, id ?? undefined, files)
+      const result = await api.send(workspaceId, text, id ?? undefined, files, options)
       if (run !== lifecycle) return
       if (
         !id &&
@@ -321,6 +348,11 @@ export const useInbox = defineStore('inbox', () => {
           selectedId.value = result.thread.id
           selected.value = result.thread
           goTo(workspaceId, result.thread.id, true)
+        } else if (selected.value) {
+          selected.value = {
+            ...selected.value,
+            model: result.thread.model, modelProvider: result.thread.modelProvider, reasoningEffort: result.thread.reasoningEffort,
+          }
         }
         acceptLive(result.live)
         void refreshCurrent()
@@ -469,6 +501,7 @@ export const useInbox = defineStore('inbox', () => {
     stopRoute = undefined
     router = undefined
     activeWorkspaceId.value = ''
+    withoutApprovals.clear()
     currentCatalog = undefined
     workspaces.value = []
     threads.value = []
@@ -520,6 +553,8 @@ export const useInbox = defineStore('inbox', () => {
     workspace,
     workspaces,
     activeWorkspaceId,
+    approvalPolicy,
+    setApprovalPolicy,
     addWorkspace,
     closeWorkspace,
     moveWorkspace,
@@ -536,6 +571,7 @@ export const useInbox = defineStore('inbox', () => {
     live,
     draft,
     draftFiles,
+    draftGeneration,
     draftSending,
     attachFiles,
     removeAttachment,

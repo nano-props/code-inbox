@@ -111,18 +111,24 @@ test('reconnect keeps already-loaded older history when the pages overlap', asyn
 
 test('a failed send restores its draft even after navigating to a different draft', async () => {
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.send>>>()
-  api.send = () => sent.promise
+  api.send = (_workspace, _text, _threadId, _files, generation) => {
+    expect(generation).toEqual({ model: 'second', effort: 'high', approvalPolicy: 'on-request' })
+    return sent.promise
+  }
   const { store, router } = await openInbox(async () => history(1, 0, null))
   const attachment = new File(['sample'], 'sample.txt')
+  store.draftGeneration = { model: 'second', effort: 'high' }
   store.draft = '  first draft  '
   store.attachFiles([attachment])
   const sending = store.send()
   await router.push({ name: 'workspace', params: { workspaceId: workspace.id } })
   store.draft = 'another draft'
+  expect(store.draftGeneration).toEqual({})
   sent.reject(new Error('send failed'))
   await sending
   expect(store.draft).toBe('another draft')
   await router.push({ name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } })
   expect(store.draft).toBe('  first draft  ')
   expect(store.draftFiles).toEqual([attachment])
+  expect(store.draftGeneration).toEqual({ model: 'second', effort: 'high' })
 })

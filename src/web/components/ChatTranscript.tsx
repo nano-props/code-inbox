@@ -15,7 +15,6 @@ function renderMessage(message: Message) {
       key={message.id}
       aria-label={message.role === 'user' ? t('you') : 'Codex'}
     >
-      {message.role === 'assistant' && <img class="avatar" src={inboxIcon} alt="" />}
       <div class="bubble">
         {!!message.attachments?.length && <AttachmentChips names={message.attachments} />}
         {message.text && <MessageBody message={message} />}

@@ -4,6 +4,33 @@ export interface Thread {
   preview: string
   cwd: string
   updatedAt: number
+  model?: string
+  modelProvider?: string
+  reasoningEffort?: string
+}
+
+export interface GenerationOptions {
+  model?: string
+  effort?: string
+}
+
+export type ApprovalPolicy = 'on-request' | 'never'
+
+export interface SendOptions extends GenerationOptions {
+  approvalPolicy?: ApprovalPolicy
+}
+
+export interface ModelOption {
+  model: string
+  displayName: string
+  reasoningEfforts: string[]
+  defaultReasoningEffort?: string
+}
+
+export interface ModelCatalog {
+  models: ModelOption[]
+  defaultModel: string | null
+  defaultReasoningEffort: string | null
 }
 
 export type ThreadAction = 'archive' | 'unarchive' | 'delete'
@@ -84,6 +111,7 @@ export interface Page<T> {
 export interface Workspace {
   id: string
   path: string
+  displayPath?: string
 }
 
 export interface WorkspaceCatalog {

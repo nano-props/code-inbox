@@ -17,13 +17,32 @@ async function setup() {
   const storage = await openAttachmentStore(join(temporary, 'uploads'), 8192)
   const listeners: Codex['listeners'] = new Set()
   const methods: string[] = []
+  const requests: { method: string; params: object }[] = []
   let turnError: Error | undefined
   const chat = conversations({
     listeners,
     reply() {},
-    async request<T>(method: string) {
+    async request<T>(method: string, params: object) {
       methods.push(method)
-      if (method === 'thread/start') return { thread } as T
+      requests.push({ method, params })
+      if (method === 'config/read') {
+        return { config: { model: 'configured', model_provider: 'custom', model_reasoning_effort: 'high' } } as T
+      }
+      if (method === 'model/list') {
+        return ('cursor' in params && params.cursor
+          ? { data: [{ model: 'second', displayName: 'Second' }], nextCursor: null }
+          : { data: [
+              {
+                model: 'first', displayName: 'First', isDefault: true, defaultReasoningEffort: 'medium',
+                supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }],
+              },
+              { model: 'hidden', displayName: 'Hidden', hidden: true },
+            ], nextCursor: 'more' }) as T
+      }
+      if (method === 'thread/start') return { thread, model: 'model' in params ? params.model : undefined } as T
+      if (method === 'thread/read' || method === 'thread/resume') {
+        return { thread: { ...thread, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' } } as T
+      }
       if (method === 'turn/start') {
         if (turnError) throw turnError
         return { turn } as T
@@ -32,7 +51,7 @@ async function setup() {
     },
   }, storage)
   return {
-    chat, methods,
+    chat, methods, requests,
     failTurn: (error: Error | undefined) => { turnError = error },
     emit(packet: Parameters<Codex['reply']>[0]) {
       for (const listener of listeners) listener(packet)
@@ -42,6 +61,52 @@ async function setup() {
 
 afterEach(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true })
+})
+
+test('model catalogs follow workspace configuration and include all picker-visible pages', async () => {
+  const { chat, requests } = await setup()
+  expect(await chat.models(thread.cwd)).toEqual({
+    defaultModel: 'configured', defaultReasoningEffort: 'high', models: [
+      { model: 'first', displayName: 'First', reasoningEfforts: ['low', 'medium'], defaultReasoningEffort: 'medium' },
+      { model: 'second', displayName: 'Second', reasoningEfforts: [] },
+    ],
+  })
+  expect(requests).toEqual([
+    { method: 'config/read', params: { cwd: thread.cwd } },
+    { method: 'model/list', params: { modelProvider: 'custom', includeHidden: false, cursor: null } },
+    { method: 'model/list', params: { modelProvider: 'custom', includeHidden: false, cursor: 'more' } },
+  ])
+})
+
+test('models and reasoning effort apply to new and resumed threads', async () => {
+  const { chat, requests, emit } = await setup()
+  const created = await chat.send(thread.cwd, undefined, 'first message', [], { model: 'first', effort: 'low' })
+  expect(created.thread).toMatchObject({ model: 'first', reasoningEffort: 'low' })
+  expect(requests[0]).toMatchObject({ method: 'thread/start', params: { model: 'first' } })
+  expect(requests[1]).toMatchObject({ method: 'turn/start', params: { effort: 'low' } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+
+  const files = [new File(['sample'], 'sample.txt')]
+  const updated = await chat.send(thread.cwd, thread.id, 'follow-up', files, { model: 'second', effort: 'high' })
+  expect(updated.thread).toMatchObject({ id: thread.id, model: 'second', reasoningEffort: 'high' })
+  expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: thread.id, model: 'second', effort: 'high' } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+
+  const inherited = await chat.send(thread.cwd, thread.id, 'same configuration')
+  expect(inherited.thread.reasoningEffort).toBe('medium')
+  expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { effort: 'medium' } })
+})
+
+test('the approval mode applies on each turn while keeping workspace sandboxing', async () => {
+  const { chat, requests, emit } = await setup()
+  await chat.send(thread.cwd, undefined, 'no prompts', [], { approvalPolicy: 'never' })
+  expect(requests[0]).toMatchObject({ method: 'thread/start', params: { sandbox: 'workspace-write', approvalPolicy: 'never' } })
+  expect(requests[1]).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never' } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+
+  await chat.send(thread.cwd, thread.id, 'ask again', [new File(['sample'], 'sample.txt')])
+  expect(requests.at(-2)).toMatchObject({ method: 'thread/resume', params: { sandbox: 'workspace-write', approvalPolicy: 'on-request' } })
+  expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'on-request' } })
 })
 
 test('approvals retain command cwd and file scope even when the patch notification arrives later', async () => {

@@ -9,7 +9,7 @@ import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
-import type { ThreadAction } from '../shared/chat.ts'
+import type { SendOptions, ThreadAction } from '../shared/chat.ts'
 import { attachmentLimitError, maxAttachmentBatchBytes } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
 import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
@@ -50,6 +50,15 @@ function requestWorkspace(c: Context) {
   const selected = registry.get(c.req.query('workspace'))
   if (!selected) throw new AppError('workspaceNotFound', 404)
   return selected
+}
+
+function messageOptions(model: unknown, effort: unknown, approvalPolicy: unknown): SendOptions {
+  if (model !== undefined && (typeof model !== 'string' || !model.trim())) throw new AppError('invalidModel')
+  if (effort !== undefined && (typeof effort !== 'string' || !effort.trim())) throw new AppError('invalidReasoningEffort')
+  if (approvalPolicy !== undefined && approvalPolicy !== 'on-request' && approvalPolicy !== 'never') {
+    throw new AppError('invalidApprovalPolicy')
+  }
+  return { model: model?.trim(), effort: effort?.trim(), approvalPolicy }
 }
 const shutdown = new AbortController()
 let server: ReturnType<typeof serve> | undefined
@@ -164,6 +173,7 @@ if (!shutdown.signal.aborted) {
     if (!await registry.move(c.req.param('id'), edge)) throw new AppError('workspaceNotFound', 404)
     return c.json(registry.catalog())
   })
+  app.get('/api/models', async (c) => c.json(await chat.models(requestWorkspace(c).path, c.req.query('provider'))))
   app.get('/api/threads', async (c) => c.json(await chat.list(
     requestWorkspace(c).path, c.req.query('cursor'), c.req.query('archived') === '1',
   )))
@@ -176,7 +186,8 @@ if (!shutdown.signal.aborted) {
     if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
       throw new AppError('invalidMessage')
     }
-    return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text))
+    const options = messageOptions(body.model, body.effort, body.approvalPolicy)
+    return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text, [], options))
   })
   app.post(attachmentRoute, bodyLimit({
     maxSize: maxAttachmentBatchBytes + 256 * 1024,
@@ -195,7 +206,10 @@ if (!shutdown.signal.aborted) {
     if (typeof text !== 'string' || text.trim().length > 32_000 || (threadId !== undefined && typeof threadId !== 'string')) {
       throw new AppError('invalidMessage')
     }
-    return c.json(await chat.send(path, threadId, text.trim(), files))
+    const options = messageOptions(
+      body.get('model') ?? undefined, body.get('effort') ?? undefined, body.get('approvalPolicy') ?? undefined,
+    )
+    return c.json(await chat.send(path, threadId, text.trim(), files, options))
   })
   app.post('/api/threads/:id/interrupt', async (c) => {
     await chat.interrupt(requestWorkspace(c).path, c.req.param('id'))

@@ -4,7 +4,9 @@ import { ArrowUp, CircleAlert, Paperclip, Square, X } from '@lucide/vue'
 import { attachmentName } from '../../shared/attachments.ts'
 import { useInbox } from '../stores/inbox.ts'
 import { ApprovalCard } from './ApprovalCard.tsx'
+import { ApprovalModePicker } from './ApprovalModePicker.tsx'
 import { AttachmentChips } from './AttachmentChips.tsx'
+import { ModelPicker } from './ModelPicker.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
@@ -135,6 +137,8 @@ export const ChatComposer = defineComponent({
             >
               <Paperclip size={18} aria-hidden="true" />
             </button>
+            <ModelPicker />
+            <ApprovalModePicker />
             {inbox.active ? (
               <button
                 class="send-button stop"

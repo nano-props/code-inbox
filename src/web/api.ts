@@ -1,6 +1,6 @@
 import { AppError, isAppErrorCode } from '../shared/errors.ts'
 import { t } from './i18n/index.ts'
-import type { LiveThread, Page, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
+import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
 
 export interface AuthStatus {
   required: boolean
@@ -17,12 +17,12 @@ export interface History {
   live: LiveThread
 }
 
-async function request<T>(path: string, body?: object): Promise<T> {
+async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const multipart = body instanceof FormData
   const response = await fetch(
     '/api' + path,
     body === undefined
-      ? undefined
+      ? { signal }
       : {
           method: 'POST',
           headers: multipart ? { 'X-Inbox-Upload': '1' } : { 'Content-Type': 'application/json' },
@@ -61,18 +61,27 @@ export const api = {
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
   moveWorkspace: (id: string, edge: WorkspaceOrderEdge) =>
     request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/move', { edge }),
+  models: (workspace: string, provider?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ workspace })
+    if (provider) params.set('provider', provider)
+    return request<ModelCatalog>('/models?' + params, undefined, signal)
+  },
   events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
   threads: (workspace: string, cursor?: string, archived = false) =>
     request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived)),
   history: (workspace: string, id: string, cursor?: string) =>
     request<History>(inWorkspace(threadPath(id), workspace, cursor)),
-  send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[]) => {
+  send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}) => {
     if (!files.length) {
-      return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId })
+      return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId, ...options })
     }
+    const { model, effort, approvalPolicy } = options
     const body = new FormData()
     body.set('text', text)
     if (threadId) body.set('threadId', threadId)
+    if (model) body.set('model', model)
+    if (effort) body.set('effort', effort)
+    if (approvalPolicy) body.set('approvalPolicy', approvalPolicy)
     for (const file of files) body.append('files', file)
     return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages/with-attachments', workspace), body)
   },
