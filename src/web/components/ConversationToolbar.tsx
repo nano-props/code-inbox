@@ -81,7 +81,7 @@ export const ConversationToolbar = defineComponent({
         ) : (
           <>
             <h1 title={inbox.threadTitle}>{inbox.threadTitle}</h1>
-            {inbox.selectedId && inbox.selected && (
+            {!inbox.showArchived && inbox.selectedId && inbox.selected && (
               <button
                 class="icon-button"
                 ref={renameButton}

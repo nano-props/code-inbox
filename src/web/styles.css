@@ -81,6 +81,14 @@ button:disabled {
 .sidebar-tools {
   padding: 0.5rem 0.45rem 0.05rem;
 }
+.conversation-tools {
+  display: flex;
+  gap: 0.1rem;
+}
+.conversation-tools .icon-button[aria-pressed='true'] {
+  background: var(--goblin-accent-selection);
+  color: var(--goblin-accent-text);
+}
 .new-button,
 .thread {
   display: flex;
@@ -195,6 +203,7 @@ button:disabled {
 }
 .thread {
   padding: 0.3rem 0.55rem;
+  padding-inline-end: 2.2rem;
   min-height: 2.15rem;
 }
 .thread-icon {
@@ -590,14 +599,16 @@ button:disabled {
   color: var(--muted);
 }
 .select-menu,
-.workspace-menu {
+.sidebar-action-menu {
   z-index: 12;
-  min-width: var(--reka-select-trigger-width);
   padding: 0.2rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--goblin-surface-overlay);
   box-shadow: var(--goblin-shadow-lg);
+}
+.select-menu {
+  min-width: var(--reka-select-trigger-width);
 }
 .select-item {
   position: relative;
@@ -626,7 +637,8 @@ button:disabled {
   display: grid;
   gap: 0.15rem;
 }
-.workspace-entry {
+.workspace-entry,
+.conversation-entry {
   position: relative;
   min-width: 0;
 }
@@ -663,37 +675,52 @@ button:disabled {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.workspace-menu-trigger {
+.workspace-menu-trigger,
+.conversation-menu-trigger {
   position: absolute;
   inset-block-start: 50%;
   inset-inline-end: 0.2rem;
   transform: translateY(-50%);
 }
 @media (hover: hover) and (pointer: fine) {
-  .workspace-menu-trigger {
+  .workspace-menu-trigger,
+  .conversation-menu-trigger {
     opacity: 0;
   }
   .workspace-entry:hover .workspace-menu-trigger,
   .workspace-entry:focus-within .workspace-menu-trigger,
-  .workspace-menu-trigger[data-state='open'] {
+  .workspace-menu-trigger[data-state='open'],
+  .conversation-entry:hover .conversation-menu-trigger,
+  .conversation-entry:focus-within .conversation-menu-trigger,
+  .conversation-menu-trigger[data-state='open'] {
     opacity: 1;
   }
 }
-.workspace-close-item {
+.sidebar-action-item {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   padding: 0.35rem 0.55rem;
   border-radius: 0.3rem;
-  color: var(--goblin-status-danger-text);
   font-size: 0.875rem;
   cursor: pointer;
 }
-.workspace-close-item[data-highlighted] {
+.sidebar-action-item[data-highlighted] {
   outline: 0;
+  background: var(--goblin-surface-hover);
+}
+.sidebar-action-item.danger {
+  color: var(--goblin-status-danger-text);
+}
+.delete-conversation {
+  background: var(--goblin-status-danger-surface);
+  color: var(--goblin-status-danger-text);
+  border: 1px solid var(--goblin-status-danger-border);
+}
+.sidebar-action-item.danger[data-highlighted] {
   background: var(--goblin-status-danger-surface);
 }
-.workspace-close-error {
+.sidebar-action-error {
   padding: 0.35rem 0.55rem;
   color: var(--goblin-status-danger-text);
   font-size: 0.82rem;

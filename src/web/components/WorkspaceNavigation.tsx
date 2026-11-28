@@ -200,8 +200,8 @@ export const WorkspaceNavigation = defineComponent({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuPortal>
-                  <DropdownMenuContent class="workspace-menu" align="end" sideOffset={4}>
-                    <DropdownMenuItem class="workspace-close-item" onSelect={() => void close(workspace.id, index)}>
+                  <DropdownMenuContent class="sidebar-action-menu" align="end" sideOffset={4}>
+                    <DropdownMenuItem class="sidebar-action-item danger" onSelect={() => void close(workspace.id, index)}>
                       <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -210,7 +210,7 @@ export const WorkspaceNavigation = defineComponent({
             </li>
           ))}
         </ul>
-        {closeError.value && <p class="workspace-close-error" role="alert">{displayError(closeError.value)}</p>}
+        {closeError.value && <p class="sidebar-action-error" role="alert">{displayError(closeError.value)}</p>}
       </nav>
     )
   },

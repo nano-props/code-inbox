@@ -47,7 +47,7 @@ export const ChatComposer = defineComponent({
         )}
         <form
           class="composer"
-          v-show={Boolean(inbox.activeWorkspaceId)}
+          v-show={Boolean(inbox.activeWorkspaceId) && !inbox.showArchived}
           onSubmit={(event) => {
             event.preventDefault()
             void inbox.send()

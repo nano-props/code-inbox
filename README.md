@@ -68,3 +68,5 @@ For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarde
 and preserve streaming responses for `/api/events`. An instance grants signed-in users
 access to the same backend Codex account and workspace picker. The UI supports text messages,
 stopping replies, renaming conversations, and command/file change approvals.
+Use a conversation's row menu to archive or permanently delete it. The archived conversations
+view lets you read and restore archived threads. Permanent deletion includes spawned child threads.

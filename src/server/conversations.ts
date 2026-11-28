@@ -1,4 +1,4 @@
-import type { Approval, LiveThread, Message, Page, Thread, Turn } from '../shared/chat.ts'
+import type { Approval, LiveThread, Message, Page, Thread, ThreadAction, Turn } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import type { Codex } from './codex.ts'
 
@@ -45,13 +45,20 @@ function chatTurn(turn: CodexTurn): Turn {
 export function conversations(codex: Codex) {
   const runtimes = new Map<string, LiveThread>()
   const subscribers = new Set<(threadId: string) => void>()
+  const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
   const approvals = new Map<string, { id: string | number; threadId: string }>()
   const starting = new Set<string>()
+  const changing = new Set<string>()
   // The first turn can be live before Codex exposes it through stored history.
   const freshThreads = new Map<string, Thread>()
   const managed = new Map<string, string>()
   let revision = 0
   const options = { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
+  const changeNotifications = new Map<string, ThreadAction>([
+    ['thread/archived', 'archive'],
+    ['thread/unarchived', 'unarchive'],
+    ['thread/deleted', 'delete'],
+  ])
   const supportedApprovals = new Map<string, Pick<Approval, 'kind' | 'title'>>([
     ['item/commandExecution/requestApproval', { kind: 'runCommand', title: 'Run a command' }],
     ['item/fileChange/requestApproval', { kind: 'changeFiles', title: 'Change files' }],
@@ -113,7 +120,19 @@ export function conversations(codex: Codex) {
       }
       return
     }
-    if (!threadId || !managed.has(threadId) || !event) return
+    if (!threadId || !event) return
+    const change = method ? changeNotifications.get(method) : undefined
+    if (change) {
+      if (change !== 'unarchive') {
+        for (const approval of live(threadId).approvals) approvals.delete(approval.id)
+        runtimes.delete(threadId)
+        freshThreads.delete(threadId)
+        managed.delete(threadId)
+      }
+      for (const notify of threadChanges) notify(threadId, change)
+      return
+    }
+    if (!managed.has(threadId)) return
     switch (method) {
       case 'turn/started':
         update(threadId, { ...live(threadId), turn: chatTurn(event.turn) })
@@ -162,12 +181,20 @@ export function conversations(codex: Codex) {
     return threadSummary(thread)
   }
 
+  async function isArchived(workspace: string, threadId: string) {
+    const { data } = await codex.request<Page<Thread>>('thread/list', {
+      cwd: workspace, includedThreadIds: [threadId], modelProviders: [], archived: true, limit: 1,
+    })
+    return data.some((thread) => thread.id === threadId)
+  }
+
   async function send(workspace: string, threadId: string | undefined, text: string) {
     const resume = Boolean(threadId)
     const thread = threadId
       ? await read(workspace, threadId)
       : (await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })).thread
     threadId = thread.id
+    if (changing.has(threadId)) throw new AppError('threadChanging')
     if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') {
       throw new AppError('replyRunning', 502)
     }
@@ -199,14 +226,15 @@ export function conversations(codex: Codex) {
   return {
     live,
     subscribers,
+    threadChanges,
     workspaceFor: (threadId: string) => managed.get(threadId),
-    async list(workspace: string, cursor?: string) {
+    async list(workspace: string, cursor?: string, archived = false) {
       const page = await codex.request<Page<Thread>>('thread/list', {
         cwd: workspace, sourceKinds: ['cli', 'vscode', 'appServer'], modelProviders: [],
-        sortKey: 'updated_at', limit: 40, cursor,
+        sortKey: 'updated_at', limit: 40, cursor, archived,
       })
       const data = page.data.map(threadSummary)
-      if (!cursor) {
+      if (!archived && !cursor) {
         const storedIds = new Set(data.map((thread) => thread.id))
         data.unshift(...[...freshThreads.values()].reverse().filter((thread) => thread.cwd === workspace && !storedIds.has(thread.id)))
       }
@@ -214,10 +242,12 @@ export function conversations(codex: Codex) {
     },
     async history(workspace: string, threadId: string, cursor?: string) {
       const fresh = freshThreads.get(threadId)
-      if (fresh?.cwd === workspace && !cursor) return { thread: fresh, turns: [], nextCursor: null, live: live(threadId) }
+      if (fresh?.cwd === workspace && !cursor) {
+        return { thread: fresh, turns: [], nextCursor: null, live: live(threadId), archived: false }
+      }
 
       const thread = await read(workspace, threadId)
-      const page = await codex.request<Page<CodexTurn>>('thread/turns/list', {
+      const historyPage = codex.request<Page<CodexTurn>>('thread/turns/list', {
         threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
       }).catch(async (error: unknown) => {
         if (cursor || !(error instanceof Error) || !error.message.includes('list_turns is not supported')) {
@@ -228,7 +258,8 @@ export function conversations(codex: Codex) {
         })
         return { data: stored.thread.turns.toReversed(), nextCursor: null }
       })
-      return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId) }
+      const [page, archived] = await Promise.all([historyPage, isArchived(workspace, threadId)])
+      return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId), archived }
     },
     send,
     async interrupt(workspace: string, threadId: string) {
@@ -241,6 +272,17 @@ export function conversations(codex: Codex) {
     async rename(workspace: string, threadId: string, name: string) {
       await read(workspace, threadId)
       await codex.request('thread/name/set', { threadId, name })
+    },
+    async changeThread(workspace: string, threadId: string, action: ThreadAction) {
+      if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') throw new AppError('replyRunning')
+      if (changing.has(threadId)) throw new AppError('threadChanging')
+      changing.add(threadId)
+      try {
+        await read(workspace, threadId)
+        await codex.request(`thread/${action}`, { threadId })
+      } finally {
+        changing.delete(threadId)
+      }
     },
     decide(workspace: string, threadId: string, key: string, accept: boolean) {
       const approval = approvals.get(key)

@@ -9,6 +9,7 @@ export const appErrors = {
   invalidApproval: 'Invalid approval decision',
   wrongWorkspace: 'Conversation is outside this workspace',
   replyRunning: 'A reply is already running in this conversation',
+  threadChanging: 'This conversation is already being updated',
   approvalResolved: 'This approval is no longer pending',
   networkError: 'Unable to connect to the server',
 }

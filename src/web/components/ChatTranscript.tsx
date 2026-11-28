@@ -80,8 +80,12 @@ export const ChatTranscript = defineComponent({
                 <div class="empty-icon">
                   <MessageCircle size={24} stroke-width={1.6} />
                 </div>
-                <h2>{t(inbox.activeWorkspaceId ? 'startConversation' : 'noOpenWorkspaces')}</h2>
-                <p>{t(inbox.activeWorkspaceId ? 'startConversationDescription' : 'openWorkspaceToStart')}</p>
+                {inbox.showArchived ? <h2>{t('archivedConversations')}</h2> : (
+                  <>
+                    <h2>{t(inbox.activeWorkspaceId ? 'startConversation' : 'noOpenWorkspaces')}</h2>
+                    <p>{t(inbox.activeWorkspaceId ? 'startConversationDescription' : 'openWorkspaceToStart')}</p>
+                  </>
+                )}
               </div>
             )}
             <div class="messages" ref={messageList} aria-label={t('messages')}>

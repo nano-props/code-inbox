@@ -6,6 +6,8 @@ export interface Thread {
   updatedAt: number
 }
 
+export type ThreadAction = 'archive' | 'unarchive' | 'delete'
+
 export interface Message {
   id: string
   role: 'user' | 'assistant'

@@ -9,6 +9,7 @@ import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
+import type { ThreadAction } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
@@ -139,7 +140,9 @@ if (!shutdown.signal.aborted) {
     await registry.remove(c.req.param('id'))
     return c.json(registry.catalog())
   })
-  app.get('/api/threads', async (c) => c.json(await chat.list(requestWorkspace(c).path, c.req.query('cursor'))))
+  app.get('/api/threads', async (c) => c.json(await chat.list(
+    requestWorkspace(c).path, c.req.query('cursor'), c.req.query('archived') === '1',
+  )))
   app.get('/api/threads/:id', async (c) => {
     return c.json(await chat.history(requestWorkspace(c).path, c.req.param('id'), c.req.query('cursor')))
   })
@@ -162,6 +165,12 @@ if (!shutdown.signal.aborted) {
     await chat.rename(requestWorkspace(c).path, c.req.param('id'), name)
     return c.json({ ok: true })
   })
+  for (const action of ['archive', 'unarchive', 'delete'] as const) {
+    app.post(`/api/threads/:id/${action}`, async (c) => {
+      await chat.changeThread(requestWorkspace(c).path, c.req.param('id'), action)
+      return c.json({ ok: true })
+    })
+  }
   app.post('/api/threads/:id/approval', async (c) => {
     const body = await c.req.json().catch(() => null)
     if (typeof body?.id !== 'string' || typeof body.accept !== 'boolean') {
@@ -175,11 +184,16 @@ if (!shutdown.signal.aborted) {
     const signal = AbortSignal.any([c.req.raw.signal, shutdown.signal])
     const encoder = new TextEncoder()
     const dirty = new Set<string>()
+    const changedThreads = new Map<string, ThreadAction>()
     let cleanup = () => {}
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const mark = (threadId: string) => {
           if (chat.workspaceFor(threadId) === path) dirty.add(threadId)
+        }
+        const markChanged = (threadId: string, action: ThreadAction) => {
+          dirty.delete(threadId)
+          changedThreads.set(threadId, action)
         }
         const write = (text: string) => controller.enqueue(encoder.encode(text))
         const timer = setInterval(() => {
@@ -188,6 +202,10 @@ if (!shutdown.signal.aborted) {
             write(`data: ${JSON.stringify({ threadId, live: chat.live(threadId) })}\n\n`)
           }
           dirty.clear()
+          for (const [threadId, action] of changedThreads) {
+            write(`event: threadChanged\ndata: ${JSON.stringify({ threadId, action })}\n\n`)
+          }
+          changedThreads.clear()
         }, 80)
         const ping = setInterval(() => {
           if (!auth.authenticated(c) || !registry.get(id)) return abort()
@@ -201,9 +219,11 @@ if (!shutdown.signal.aborted) {
           clearInterval(timer)
           clearInterval(ping)
           chat.subscribers.delete(mark)
+          chat.threadChanges.delete(markChanged)
           signal.removeEventListener('abort', abort)
         }
         chat.subscribers.add(mark)
+        chat.threadChanges.add(markChanged)
         write(': connected\n\n')
         if (signal.aborted) abort()
         else signal.addEventListener('abort', abort, { once: true })

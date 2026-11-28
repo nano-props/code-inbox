@@ -1,6 +1,6 @@
 import { AppError, isAppErrorCode } from '../shared/errors.ts'
 import { t } from './i18n/index.ts'
-import type { LiveThread, Page, Thread, Turn, Workspace, WorkspaceCatalog } from '../shared/chat.ts'
+import type { LiveThread, Page, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog } from '../shared/chat.ts'
 
 export interface AuthStatus {
   required: boolean
@@ -11,6 +11,7 @@ export const unauthorizedEvent = 'codex-inbox:unauthorized'
 
 export interface History {
   thread: Thread
+  archived: boolean
   turns: Turn[]
   nextCursor: string | null
   live: LiveThread
@@ -43,9 +44,10 @@ async function request<T>(path: string, body?: object): Promise<T> {
 }
 
 const threadPath = (id: string) => '/threads/' + encodeURIComponent(id)
-function inWorkspace(path: string, workspace: string, cursor?: string) {
+function inWorkspace(path: string, workspace: string, cursor?: string, archived = false) {
   const params = new URLSearchParams({ workspace })
   if (cursor) params.set('cursor', cursor)
+  if (archived) params.set('archived', '1')
   return path + '?' + params
 }
 
@@ -57,7 +59,8 @@ export const api = {
   addWorkspace: (path: string) => request<Workspace & WorkspaceCatalog>('/workspaces', { path }),
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
   events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
-  threads: (workspace: string, cursor?: string) => request<Page<Thread>>(inWorkspace('/threads', workspace, cursor)),
+  threads: (workspace: string, cursor?: string, archived = false) =>
+    request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived)),
   history: (workspace: string, id: string, cursor?: string) =>
     request<History>(inWorkspace(threadPath(id), workspace, cursor)),
   send: (workspace: string, text: string, threadId?: string) =>
@@ -65,6 +68,8 @@ export const api = {
   interrupt: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
   rename: (workspace: string, id: string, name: string) =>
     request(inWorkspace(threadPath(id) + '/name', workspace), { name }),
+  changeThread: (workspace: string, id: string, action: ThreadAction) =>
+    request(inWorkspace(threadPath(id) + '/' + action, workspace), {}),
   decide: (workspace: string, threadId: string, id: string, accept: boolean) =>
     request(inWorkspace(threadPath(threadId) + '/approval', workspace), { id, accept }),
 }

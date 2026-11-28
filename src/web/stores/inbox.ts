@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
-import type { LiveThread, Thread, Turn, Workspace, WorkspaceCatalog } from '../../shared/chat.ts'
+import type { LiveThread, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog } from '../../shared/chat.ts'
 import { api } from '../api.ts'
 import { asError, t } from '../i18n/index.ts'
 import { preference, remember } from './preferences.ts'
@@ -32,6 +32,7 @@ export const useInbox = defineStore('inbox', () => {
   let router: Router | undefined
   let stopRoute: (() => void) | undefined
   const threads = ref<Thread[]>([])
+  const showArchived = ref(false)
   const threadCursor = ref<string | null>(null)
   const selectedId = ref<string | null>(null)
   const selected = ref<Thread>()
@@ -56,7 +57,9 @@ export const useInbox = defineStore('inbox', () => {
   const active = computed(() => live.value.turn?.status === 'inProgress')
   const allTurns = computed(() => byId([...turns.value, ...(live.value.turn ? [live.value.turn] : [])]))
   const messages = computed(() => allTurns.value.flatMap((turn) => turn.messages).filter((message) => message.text))
-  const threadTitle = computed(() => (selected.value ? titleFor(selected.value) : t('newConversation')))
+  const threadTitle = computed(() => (
+    selected.value ? titleFor(selected.value) : t(showArchived.value ? 'archivedConversations' : 'newConversation')
+  ))
 
   function acceptLive(state: LiveThread) {
     if (state.revision >= live.value.revision) live.value = state
@@ -66,10 +69,11 @@ export const useInbox = defineStore('inbox', () => {
     const workspaceId = activeWorkspaceId.value
     if (!workspaceId) return
     const request = ++listRequest
+    const archived = showArchived.value
     let cursor: string | null = null
     const entries: Thread[] = []
     for (let page = 0; page < pageCount; page++) {
-      const result = await api.threads(workspaceId, cursor ?? undefined)
+      const result = await api.threads(workspaceId, cursor ?? undefined, archived)
       if (request !== listRequest) return
       entries.push(...result.data)
       cursor = result.nextCursor
@@ -99,6 +103,10 @@ export const useInbox = defineStore('inbox', () => {
     try {
       const history = await api.history(activeWorkspaceId.value, id)
       if (version !== navigation.value) return
+      if (history.archived !== showArchived.value) {
+        goTo(activeWorkspaceId.value, id, true, history.archived)
+        return
+      }
       selected.value = history.thread
       turns.value = history.turns.reverse()
       turnCursor.value = history.nextCursor
@@ -110,9 +118,12 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  function goTo(workspaceId: string, threadId: string | null, replace = false) {
+  function goTo(workspaceId: string, threadId: string | null, replace = false, archived = showArchived.value) {
     if (!router) return
-    const destination = inboxLocation(workspaceId, threadId, router.currentRoute.value.query)
+    const query = { ...router.currentRoute.value.query }
+    if (workspaceId && archived) query.archived = '1'
+    else delete query.archived
+    const destination = inboxLocation(workspaceId, threadId, query)
     const run = lifecycle
     const result = replace ? router.replace(destination) : router.push(destination)
     void result.catch((cause) => {
@@ -122,8 +133,12 @@ export const useInbox = defineStore('inbox', () => {
 
   function navigate(id: string | null) {
     if (!activeWorkspaceId.value) return
-    if (id === null && selectedId.value === null) void openThread(null)
-    else goTo(activeWorkspaceId.value, id)
+    if (id === null && !showArchived.value && selectedId.value === null) void openThread(null)
+    else goTo(activeWorkspaceId.value, id, false, id !== null && showArchived.value)
+  }
+
+  function setArchiveView(archived: boolean) {
+    if (activeWorkspaceId.value) goTo(activeWorkspaceId.value, null, false, archived)
   }
 
   function applyRoute(route: RouteLocationNormalizedLoaded) {
@@ -138,37 +153,49 @@ export const useInbox = defineStore('inbox', () => {
     )
     const workspaceId = workspace?.id ?? defaultId
     if (!workspaceId) {
+      showArchived.value = false
       if (activeWorkspaceId.value) activateWorkspace('', null)
-      if (route.name !== 'home' || route.hash) goTo('', null, true)
+      if (route.name !== 'home' || route.hash || route.query.archived) goTo('', null, true)
       return
     }
+    const archived = route.query.archived === '1'
     const selectedThread = !requested || workspace ? thread : null
     if (route.name === 'home' || !workspace) {
-      goTo(workspaceId, selectedThread, true)
+      goTo(workspaceId, selectedThread, true, archived)
       return
     }
+    const archiveViewChanged = archived !== showArchived.value
+    showArchived.value = archived
     if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, selectedThread)
-    else if (selectedThread !== selectedId.value) void openThread(selectedThread)
+    else {
+      if (archiveViewChanged) resetList()
+      if (archiveViewChanged || selectedThread !== selectedId.value) void openThread(selectedThread)
+    }
   }
 
-  function activateWorkspace(id: string, thread: string | null) {
-    activeWorkspaceId.value = id
-    remember(workspaceKey, id)
+  function resetList() {
+    const id = activeWorkspaceId.value
     ++listRequest
     pageCount = 1
     clearTimeout(listTimer)
     threads.value = []
     threadCursor.value = null
-    void openThread(thread)
-    connect(id)
     void refreshList().catch((cause) => {
       if (activeWorkspaceId.value === id) error.value = asError(cause)
     })
   }
 
+  function activateWorkspace(id: string, thread: string | null) {
+    activeWorkspaceId.value = id
+    remember(workspaceKey, id)
+    void openThread(thread)
+    resetList()
+    connect(id)
+  }
+
   function switchWorkspace(id: string) {
     if (id === activeWorkspaceId.value || !workspaces.value.some((entry) => entry.id === id)) return
-    goTo(id, null)
+    goTo(id, null, false, false)
   }
 
   async function addWorkspace(path: string) {
@@ -220,7 +247,7 @@ export const useInbox = defineStore('inbox', () => {
 
   async function send() {
     const text = draft.value.trim()
-    if (!activeWorkspaceId.value || !text || sending.value || active.value || loading.value) return
+    if (!activeWorkspaceId.value || showArchived.value || !text || sending.value || active.value || loading.value) return
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
     const version = navigation.value
@@ -268,6 +295,10 @@ export const useInbox = defineStore('inbox', () => {
   async function refreshCurrent(id: string, version = navigation.value) {
     const result = await api.history(activeWorkspaceId.value, id)
     if (version !== navigation.value || id !== selectedId.value) return
+    if (result.archived !== showArchived.value) {
+      goTo(activeWorkspaceId.value, id, true, result.archived)
+      return
+    }
     selected.value = result.thread
     turns.value = byId([...turns.value, ...result.turns.reverse()])
     // Keep the earlier cursor when the user has already paged back.
@@ -319,6 +350,28 @@ export const useInbox = defineStore('inbox', () => {
       }
       if (payload.live.turn?.status !== 'inProgress') syncList()
     }
+    stream.addEventListener('threadChanged', (event: MessageEvent<string>) => {
+      if (stream !== events) return
+      const { threadId, action }: { threadId: string; action: ThreadAction } = JSON.parse(event.data)
+      applyThreadChange(threadId, action)
+    })
+  }
+
+  function applyThreadChange(id: string, action: ThreadAction) {
+    const movesOutOfView = action === (showArchived.value ? 'unarchive' : 'archive')
+    if (action === 'delete' || movesOutOfView) {
+      ++listRequest
+      threads.value = threads.value.filter((thread) => thread.id !== id)
+      if (router?.currentRoute.value.params.threadId === id) goTo(activeWorkspaceId.value, null, true)
+    }
+    syncList()
+  }
+
+  async function changeThread(id: string, action: ThreadAction) {
+    const workspaceId = activeWorkspaceId.value
+    const run = lifecycle
+    await api.changeThread(workspaceId, id, action)
+    if (run === lifecycle && activeWorkspaceId.value === workspaceId) applyThreadChange(id, action)
   }
 
   async function act(action: () => Promise<unknown>) {
@@ -359,6 +412,7 @@ export const useInbox = defineStore('inbox', () => {
     currentCatalog = undefined
     workspaces.value = []
     threads.value = []
+    showArchived.value = false
     selectedId.value = null
     selected.value = undefined
     turns.value = []
@@ -411,6 +465,9 @@ export const useInbox = defineStore('inbox', () => {
     closeWorkspace,
     switchWorkspace,
     threads,
+    showArchived,
+    setArchiveView,
+    changeThread,
     threadCursor,
     selectedId,
     selected,

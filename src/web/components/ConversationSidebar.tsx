@@ -1,10 +1,11 @@
 import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
+import { Archive, ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
 import { useAuth } from '../stores/auth.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
+import { ConversationActions } from './ConversationActions.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
 import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
 
@@ -78,20 +79,33 @@ export const ConversationSidebar = defineComponent({
               <Plus size={16} /> {t('newConversation')}
             </button>
             <div class="navigator-heading">
-              <h2>{t('conversations')}</h2>
-              <button
-                ref={searchButton}
-                class="icon-button"
-                type="button"
-                aria-label={t('filterConversations')}
-                title={`${t('filterConversations')} (Ctrl/⌘+K)`}
-                aria-keyshortcuts="Control+K Meta+K"
-                aria-expanded={searchOpen.value}
-                aria-controls="conversation-filter"
-                onClick={() => (searchOpen.value ? closeSearch() : void openSearch())}
-              >
-                <Search size={15} />
-              </button>
+              <h2>{t(inbox.showArchived ? 'archivedConversations' : 'conversations')}</h2>
+              <div class="conversation-tools">
+                <button
+                  class="icon-button"
+                  type="button"
+                  aria-label={t('archivedConversations')}
+                  title={t('archivedConversations')}
+                  aria-pressed={inbox.showArchived}
+                  disabled={!inbox.activeWorkspaceId}
+                  onClick={() => inbox.setArchiveView(!inbox.showArchived)}
+                >
+                  <Archive size={15} aria-hidden="true" />
+                </button>
+                <button
+                  ref={searchButton}
+                  class="icon-button"
+                  type="button"
+                  aria-label={t('filterConversations')}
+                  title={`${t('filterConversations')} (Ctrl/⌘+K)`}
+                  aria-keyshortcuts="Control+K Meta+K"
+                  aria-expanded={searchOpen.value}
+                  aria-controls="conversation-filter"
+                  onClick={() => (searchOpen.value ? closeSearch() : void openSearch())}
+                >
+                  <Search size={15} />
+                </button>
+              </div>
             </div>
             <label id="conversation-filter" class="search" v-show={searchOpen.value}>
               <Search size={15} />
@@ -111,26 +125,30 @@ export const ConversationSidebar = defineComponent({
               />
             </label>
           </div>
-          <nav class="thread-list" aria-label={t('recentConversations')}>
+          <nav class="thread-list" aria-label={t(inbox.showArchived ? 'archivedConversations' : 'recentConversations')}>
             {visibleThreads.value.map((thread) => (
-              <button
-                class={['thread', inbox.selectedId === thread.id && 'is-selected']}
-                key={thread.id}
-                aria-current={inbox.selectedId === thread.id ? 'page' : undefined}
-                onClick={() => inbox.navigate(thread.id)}
-              >
-                <span class="thread-icon">
-                  <MessageCircle size={16} />
-                </span>
-                <span class="thread-copy">
-                  <strong>{titleFor(thread)}</strong>
-                  {thread.preview && thread.preview !== titleFor(thread) && <small>{thread.preview}</small>}
-                </span>
-                <time datetime={new Date(thread.updatedAt * 1000).toISOString()}>{formatDate(thread.updatedAt)}</time>
-              </button>
+              <div class="conversation-entry" key={thread.id}>
+                <button
+                  class={['thread', inbox.selectedId === thread.id && 'is-selected']}
+                  aria-current={inbox.selectedId === thread.id ? 'page' : undefined}
+                  onClick={() => inbox.navigate(thread.id)}
+                >
+                  <span class="thread-icon">
+                    <MessageCircle size={16} />
+                  </span>
+                  <span class="thread-copy">
+                    <strong>{titleFor(thread)}</strong>
+                    {thread.preview && thread.preview !== titleFor(thread) && <small>{thread.preview}</small>}
+                  </span>
+                  <time datetime={new Date(thread.updatedAt * 1000).toISOString()}>{formatDate(thread.updatedAt)}</time>
+                </button>
+                <ConversationActions thread={thread} />
+              </div>
             ))}
             {inbox.activeWorkspaceId && !visibleThreads.value.length && (
-              <p class="no-threads">{filter.value ? t('noMatchingConversations') : t('noConversations')}</p>
+              <p class="no-threads">
+                {t(filter.value ? 'noMatchingConversations' : inbox.showArchived ? 'noArchivedConversations' : 'noConversations')}
+              </p>
             )}
             {inbox.threadCursor && (
               <button class="quiet-button more-threads" onClick={() => void inbox.loadMore()}>
