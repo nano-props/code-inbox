@@ -13,6 +13,17 @@
   margin: 0;
 }
 
+/* The bubble supplies outer padding. Keep Markstream's spacing between blocks. */
+.markdown-reply > .markstream-vue > .node-slot:first-child > .node-content > :first-child,
+.markdown-reply > .markstream-vue > .node-slot:first-child > .node-content > .table-node-wrapper > table {
+  margin-block-start: 0;
+}
+
+.markdown-reply > .markstream-vue > .node-slot:last-child > .node-content > :last-child,
+.markdown-reply > .markstream-vue > .node-slot:last-child > .node-content > .table-node-wrapper > table {
+  margin-block-end: 0;
+}
+
 .markdown-reply a {
   color: var(--goblin-accent-text);
   text-decoration: underline;
