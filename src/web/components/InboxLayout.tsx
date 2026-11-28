@@ -15,22 +15,35 @@ export const InboxLayout = defineComponent({
     const router = useRouter()
     const preferences = usePreferences()
     const mobileChat = ref(Boolean(inbox.selectedId))
+    const compactLayout = window.matchMedia('(max-width: 680px)')
+    const compact = ref(compactLayout.matches)
+    const updateLayout = () => (compact.value = compactLayout.matches)
 
     let lastWorkspace = inbox.activeWorkspaceId
     watch(
       () => inbox.navigation,
       () => {
-        mobileChat.value = lastWorkspace === inbox.activeWorkspaceId || Boolean(inbox.selectedId)
+        if (lastWorkspace !== inbox.activeWorkspaceId || inbox.selectedId) {
+          mobileChat.value = Boolean(inbox.selectedId)
+        }
         lastWorkspace = inbox.activeWorkspaceId
       },
     )
-    onMounted(() => inbox.start(router))
-    onUnmounted(inbox.stop)
+    onMounted(() => {
+      compactLayout.addEventListener('change', updateLayout)
+      void inbox.start(router)
+    })
+    onUnmounted(() => {
+      compactLayout.removeEventListener('change', updateLayout)
+      inbox.stop()
+    })
 
     return () => (
       <main class={['shell', mobileChat.value && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}>
-        <ConversationSidebar onReveal={() => (mobileChat.value = false)} />
-        <section class="chat" aria-label={t('chat')}>
+        <div class="sidebar-pane" inert={compact.value ? mobileChat.value : preferences.sidebarCollapsed}>
+          <ConversationSidebar onReveal={() => (mobileChat.value = false)} onOpenChat={() => (mobileChat.value = true)} />
+        </div>
+        <section class="chat" aria-label={t('chat')} inert={compact.value && !mobileChat.value}>
           <ConversationToolbar onBack={() => (mobileChat.value = false)} />
           <ChatTranscript />
           <ChatComposer />

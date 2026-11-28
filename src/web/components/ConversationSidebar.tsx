@@ -1,5 +1,5 @@
 import { i18n, t } from '../i18n/index.ts'
-import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
 import { Archive, ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
 import { useAuth } from '../stores/auth.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
@@ -20,7 +20,7 @@ function formatDate(timestamp: number) {
 }
 
 export const ConversationSidebar = defineComponent({
-  emits: ['reveal'],
+  emits: ['reveal', 'openChat'],
   setup(_, { emit }) {
     const inbox = useInbox()
     const auth = useAuth()
@@ -45,6 +45,11 @@ export const ConversationSidebar = defineComponent({
       searchOpen.value = false
       filter.value = ''
       void nextTick(() => searchButton.value?.focus())
+    }
+
+    function openConversation(id: string | null) {
+      inbox.navigate(id)
+      emit('openChat')
     }
 
     function keyboardShortcut(event: KeyboardEvent) {
@@ -75,7 +80,7 @@ export const ConversationSidebar = defineComponent({
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">
-            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => inbox.navigate(null)}>
+            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => openConversation(null)}>
               <Plus size={16} /> {t('newConversation')}
             </button>
             <div class="navigator-heading">
@@ -107,23 +112,25 @@ export const ConversationSidebar = defineComponent({
                 </button>
               </div>
             </div>
-            <label id="conversation-filter" class="search" v-show={searchOpen.value}>
-              <Search size={15} />
-              <input
-                ref={searchInput}
-                aria-label={t('filterLoadedConversations')}
-                placeholder={t('filterConversations')}
-                value={filter.value}
-                onInput={(event) => (filter.value = (event.target as HTMLInputElement).value)}
-                onKeydown={(event) => {
-                  if (event.key === 'Escape' && !event.isComposing) closeSearch()
-                  if (event.key === 'ArrowDown') {
-                    event.preventDefault()
-                    document.querySelector<HTMLButtonElement>('.thread-list .thread')?.focus()
-                  }
-                }}
-              />
-            </label>
+            <Transition name="conversation-filter">
+              <label id="conversation-filter" class="search" v-show={searchOpen.value}>
+                <Search size={15} />
+                <input
+                  ref={searchInput}
+                  aria-label={t('filterLoadedConversations')}
+                  placeholder={t('filterConversations')}
+                  value={filter.value}
+                  onInput={(event) => (filter.value = (event.target as HTMLInputElement).value)}
+                  onKeydown={(event) => {
+                    if (event.key === 'Escape' && !event.isComposing) closeSearch()
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault()
+                      document.querySelector<HTMLButtonElement>('.thread-list .thread')?.focus()
+                    }
+                  }}
+                />
+              </label>
+            </Transition>
           </div>
           <nav class="thread-list" aria-label={t(inbox.showArchived ? 'archivedConversations' : 'recentConversations')}>
             {visibleThreads.value.map((thread) => (
@@ -131,7 +138,7 @@ export const ConversationSidebar = defineComponent({
                 <button
                   class={['thread', inbox.selectedId === thread.id && 'is-selected']}
                   aria-current={inbox.selectedId === thread.id ? 'page' : undefined}
-                  onClick={() => inbox.navigate(thread.id)}
+                  onClick={() => openConversation(thread.id)}
                 >
                   <span class="thread-icon">
                     <MessageCircle size={16} />
