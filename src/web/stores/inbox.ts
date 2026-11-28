@@ -27,7 +27,7 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
-  let defaultWorkspaceId: string | null = null
+  let currentCatalog: WorkspaceCatalog | undefined
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
   let stopRoute: (() => void) | undefined
@@ -127,14 +127,16 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function applyRoute(route: RouteLocationNormalizedLoaded) {
+    if (!currentCatalog) return
+    const { defaultId } = currentCatalog
     const legacy = route.name === 'home' ? new URLSearchParams(route.hash.slice(1)) : null
     const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : legacy?.get('workspace')
     const thread = typeof route.params.threadId === 'string' ? route.params.threadId : legacy?.get('thread') || null
     const saved = preference(workspaceKey)
     const workspace = workspaces.value.find(
-      (entry) => entry.id === (requested || (thread ? defaultWorkspaceId : saved)),
+      (entry) => entry.id === (requested || (thread ? defaultId : saved)),
     )
-    const workspaceId = workspace?.id ?? defaultWorkspaceId
+    const workspaceId = workspace?.id ?? defaultId
     if (!workspaceId) {
       if (activeWorkspaceId.value) activateWorkspace('', null)
       if (route.name !== 'home' || route.hash) goTo('', null, true)
@@ -179,7 +181,7 @@ export const useInbox = defineStore('inbox', () => {
 
   function updateCatalog(catalog: WorkspaceCatalog) {
     workspaces.value = catalog.workspaces
-    defaultWorkspaceId = catalog.defaultId
+    currentCatalog = catalog
   }
 
   async function closeWorkspace(id: string) {
@@ -296,9 +298,11 @@ export const useInbox = defineStore('inbox', () => {
     stream.onerror = () => {
       if (stream !== events) return
       connection.value = 'offline'
+      const previousCatalog = currentCatalog
       void api.workspaces().then(
         (catalog) => {
-          if (stream !== events || catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
+          if (stream !== events || currentCatalog !== previousCatalog) return
+          if (catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
           updateCatalog(catalog)
           if (router) applyRoute(router.currentRoute.value)
         },
@@ -328,14 +332,16 @@ export const useInbox = defineStore('inbox', () => {
 
   async function start(appRouter: Router) {
     const run = ++lifecycle
+    const previousCatalog = currentCatalog
     router = appRouter
+    stopRoute = watch(appRouter.currentRoute, applyRoute)
     try {
       const catalog = await api.workspaces()
-      if (run !== lifecycle) return
+      if (run !== lifecycle || currentCatalog !== previousCatalog) return
       updateCatalog(catalog)
-      stopRoute = watch(appRouter.currentRoute, applyRoute, { immediate: true })
+      applyRoute(appRouter.currentRoute.value)
     } catch (cause) {
-      if (run === lifecycle) error.value = asError(cause)
+      if (run === lifecycle && currentCatalog === previousCatalog) error.value = asError(cause)
     }
   }
 
@@ -350,7 +356,7 @@ export const useInbox = defineStore('inbox', () => {
     stopRoute = undefined
     router = undefined
     activeWorkspaceId.value = ''
-    defaultWorkspaceId = null
+    currentCatalog = undefined
     workspaces.value = []
     threads.value = []
     selectedId.value = null
