@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, X } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
@@ -39,8 +40,8 @@ export const ConversationToolbar = defineComponent({
       <header class="chat-heading">
         <button
           class="icon-button mobile-back"
-          title="Conversations"
-          aria-label="Back to conversations"
+          title={t('conversations')}
+          aria-label={t('backToConversations')}
           onClick={() => emit('back')}
         >
           <ArrowLeft size={18} />
@@ -50,8 +51,8 @@ export const ConversationToolbar = defineComponent({
           type="button"
           aria-controls="conversation-sidebar"
           aria-expanded={!preferences.sidebarCollapsed}
-          aria-label={preferences.sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          title={preferences.sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          aria-label={preferences.sidebarCollapsed ? t('showSidebar') : t('hideSidebar')}
+          title={preferences.sidebarCollapsed ? t('showSidebar') : t('hideSidebar')}
           onClick={() => (preferences.sidebarCollapsed = !preferences.sidebarCollapsed)}
         >
           {preferences.sidebarCollapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
@@ -62,7 +63,7 @@ export const ConversationToolbar = defineComponent({
             <input
               ref={titleInput}
               class="rename-input"
-              aria-label="Conversation title"
+              aria-label={t('conversationTitle')}
               value={name.value}
               maxlength={120}
               onInput={(event) => (name.value = (event.target as HTMLInputElement).value)}
@@ -70,10 +71,10 @@ export const ConversationToolbar = defineComponent({
                 if (event.key === 'Escape' && !event.isComposing) finishRename()
               }}
             />
-            <button class="icon-button" type="submit" aria-label="Save title">
+            <button class="icon-button" type="submit" aria-label={t('saveTitle')}>
               <Check size={18} />
             </button>
-            <button class="icon-button" type="button" aria-label="Cancel rename" onClick={finishRename}>
+            <button class="icon-button" type="button" aria-label={t('cancelRename')} onClick={finishRename}>
               <X size={18} />
             </button>
           </form>
@@ -84,8 +85,8 @@ export const ConversationToolbar = defineComponent({
               <button
                 class="icon-button"
                 ref={renameButton}
-                title="Rename conversation"
-                aria-label="Rename conversation"
+                title={t('renameConversation')}
+                aria-label={t('renameConversation')}
                 onClick={beginRename}
               >
                 <Pencil size={16} />

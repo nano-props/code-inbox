@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { onScopeDispose, ref, watch } from 'vue'
+import { browserLocale, i18n, isLocale } from '../i18n/index.ts'
+import type { Locale } from '../i18n/index.ts'
 
 export const palettes = [
   { id: 'macos', label: 'macOS' },
@@ -7,14 +9,15 @@ export const palettes = [
   { id: 'github', label: 'GitHub' },
 ] as const
 export const modes = [
-  { id: 'auto', label: 'System' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
+  { id: 'auto', label: 'system' },
+  { id: 'light', label: 'light' },
+  { id: 'dark', label: 'dark' },
 ] as const
 
 const appearanceKey = 'codex-inbox.appearance'
 const paletteKey = 'codex-inbox.palette'
 const sidebarKey = 'codex-inbox.sidebar'
+const languageKey = 'codex-inbox.language'
 
 export function preference(key: string) {
   try {
@@ -37,6 +40,27 @@ export const usePreferences = defineStore('preferences', () => {
   const mode = ref(modes.find((item) => item.id === preference(appearanceKey))?.id ?? 'auto')
   const palette = ref(palettes.find((item) => item.id === preference(paletteKey))?.id ?? 'macos')
   const sidebarCollapsed = ref(preference(sidebarKey) === 'collapsed')
+  const savedLanguage = preference(languageKey)
+  const language = ref<Locale | 'auto'>(isLocale(savedLanguage) ? savedLanguage : 'auto')
+
+  function applyLanguage() {
+    const preferred = navigator.languages.length ? navigator.languages : [navigator.language]
+    const locale = language.value === 'auto' ? browserLocale(preferred) : language.value
+    i18n.global.locale.value = locale
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale
+  }
+
+  function setLanguage(value: unknown) {
+    if (value === 'auto' || isLocale(value)) language.value = value
+  }
+
+  applyLanguage()
+  window.addEventListener('languagechange', applyLanguage)
+  onScopeDispose(() => window.removeEventListener('languagechange', applyLanguage))
+  watch(language, (value) => {
+    applyLanguage()
+    remember(languageKey, value)
+  })
 
   function applyTheme() {
     const root = document.documentElement
@@ -64,5 +88,5 @@ export const usePreferences = defineStore('preferences', () => {
   })
   watch(sidebarCollapsed, (collapsed) => remember(sidebarKey, collapsed ? 'collapsed' : 'expanded'))
 
-  return { mode, palette, sidebarCollapsed, setMode, setPalette }
+  return { mode, palette, language, sidebarCollapsed, setMode, setPalette, setLanguage }
 })

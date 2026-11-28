@@ -1,4 +1,5 @@
 import type { Approval, LiveThread, Message, Page, Thread, Turn } from '../shared/chat.ts'
+import { AppError } from '../shared/errors.ts'
 import type { Codex } from './codex.ts'
 
 interface CodexItem {
@@ -51,9 +52,9 @@ export function conversations(codex: Codex) {
   const managed = new Map<string, string>()
   let revision = 0
   const options = { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
-  const supportedApprovals = new Map([
-    ['item/commandExecution/requestApproval', 'Run a command'],
-    ['item/fileChange/requestApproval', 'Change files'],
+  const supportedApprovals = new Map<string, Pick<Approval, 'kind' | 'title'>>([
+    ['item/commandExecution/requestApproval', { kind: 'runCommand', title: 'Run a command' }],
+    ['item/fileChange/requestApproval', { kind: 'changeFiles', title: 'Change files' }],
   ])
 
   function live(threadId: string): LiveThread {
@@ -98,11 +99,11 @@ export function conversations(codex: Codex) {
     } | undefined
     const threadId = event?.threadId
     if (id !== undefined && method) {
-      const title = supportedApprovals.get(method)
-      if (title && threadId && managed.has(threadId) && event) {
+      const action = supportedApprovals.get(method)
+      if (action && threadId && managed.has(threadId) && event) {
         const key = JSON.stringify(id)
         const state = live(threadId)
-        const approval: Approval = { id: key, title, reason: event.reason, command: event.command }
+        const approval: Approval = { id: key, ...action, reason: event.reason, command: event.command }
         approvals.set(key, { id, threadId })
         update(threadId, { ...state, approvals: [...state.approvals, approval] })
       } else {
@@ -147,7 +148,7 @@ export function conversations(codex: Codex) {
 
   async function read(workspace: string, threadId: string) {
     const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId })
-    if (thread.cwd !== workspace) throw new Error('Conversation is outside this workspace')
+    if (thread.cwd !== workspace) throw new AppError('wrongWorkspace', 502)
     return threadSummary(thread)
   }
 
@@ -158,7 +159,7 @@ export function conversations(codex: Codex) {
       : (await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })).thread
     threadId = thread.id
     if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') {
-      throw new Error('A reply is already running in this conversation')
+      throw new AppError('replyRunning', 502)
     }
 
     const summary = threadSummary(thread)
@@ -233,7 +234,7 @@ export function conversations(codex: Codex) {
     },
     decide(workspace: string, threadId: string, key: string, accept: boolean) {
       const approval = approvals.get(key)
-      if (managed.get(threadId) !== workspace || !approval || approval.threadId !== threadId) throw new Error('This approval is no longer pending')
+      if (managed.get(threadId) !== workspace || !approval || approval.threadId !== threadId) throw new AppError('approvalResolved', 502)
       codex.reply({ id: approval.id, result: { decision: accept ? 'accept' : 'decline' } })
       removeApproval(threadId, approval.id)
     },

@@ -1,3 +1,4 @@
+import { languages, t } from '../i18n/index.ts'
 import { defineComponent } from 'vue'
 import { Check, ChevronDown, Settings, X } from '@lucide/vue'
 import {
@@ -69,7 +70,7 @@ export const AppearanceSettings = defineComponent({
     return () => (
       <DialogRoot>
         <DialogTrigger asChild>
-          <button class="icon-button" type="button" title="Settings" aria-label="Settings">
+          <button class="icon-button" type="button" title={t('settings')} aria-label={t('settings')}>
             <Settings size={16} />
           </button>
         </DialogTrigger>
@@ -77,26 +78,33 @@ export const AppearanceSettings = defineComponent({
           <DialogOverlay class="settings-overlay" />
           <DialogContent class="settings">
             <header class="settings-heading">
-              <DialogTitle>Settings</DialogTitle>
-              <DialogClose class="icon-button" aria-label="Close settings">
+              <DialogTitle>{t('settings')}</DialogTitle>
+              <DialogClose class="icon-button" aria-label={t('closeSettings')}>
                 <X size={17} />
               </DialogClose>
             </header>
-            <DialogDescription class="sr-only">Choose a theme and appearance for Codex Inbox.</DialogDescription>
+            <DialogDescription class="sr-only">{t('settingsDescription')}</DialogDescription>
             <div class="settings-body">
               <SettingSelect
                 id="settings-palette"
-                label="Theme preset"
+                label={t('themePreset')}
                 value={preferences.palette}
-                options={palettes}
+                options={palettes.map((option) => (option.id === 'mono' ? { ...option, label: t('mono') } : option))}
                 onChange={preferences.setPalette}
               />
               <SettingSelect
                 id="settings-appearance"
-                label="Appearance"
+                label={t('appearance')}
                 value={preferences.mode}
-                options={modes}
+                options={modes.map((option) => ({ ...option, label: t(option.label) }))}
                 onChange={preferences.setMode}
+              />
+              <SettingSelect
+                id="settings-language"
+                label={t('language')}
+                value={preferences.language}
+                options={[{ id: 'auto', label: t('system') }, ...languages]}
+                onChange={preferences.setLanguage}
               />
             </div>
           </DialogContent>

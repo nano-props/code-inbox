@@ -1,3 +1,4 @@
+import { displayError, t } from '../i18n/index.ts'
 import { defineComponent, ref } from 'vue'
 import { CircleAlert, Inbox } from '@lucide/vue'
 import { useAuth } from '../stores/auth.ts'
@@ -25,23 +26,23 @@ export const LoginScreen = defineComponent({
           </div>
           {auth.phase === 'loading' && (
             <p class="login-status" role="status">
-              Connecting…
+              {t('connecting')}
             </p>
           )}
           {auth.phase === 'error' && (
             <div class="login-form">
               <p class="login-error" role="alert">
-                {auth.error}
+                {auth.error && displayError(auth.error)}
               </p>
               <button class="small-primary" onClick={() => void auth.start()}>
-                Retry
+                {t('retry')}
               </button>
             </div>
           )}
           {auth.phase === 'login' && (
             <form class="login-form" onSubmit={submit}>
-              <h2>Sign in</h2>
-              <label for="login-password">Password</label>
+              <h2>{t('signIn')}</h2>
+              <label for="login-password">{t('password')}</label>
               <input
                 id="login-password"
                 name="password"
@@ -54,11 +55,11 @@ export const LoginScreen = defineComponent({
               {auth.error && (
                 <p class="login-error" role="alert">
                   <CircleAlert size={15} />
-                  {auth.error}
+                  {auth.error && displayError(auth.error)}
                 </p>
               )}
               <button class="small-primary" type="submit" disabled={auth.busy}>
-                {auth.busy ? 'Signing in…' : 'Sign in'}
+                {auth.busy ? t('signingIn') : t('signIn')}
               </button>
             </form>
           )}

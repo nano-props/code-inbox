@@ -1,3 +1,4 @@
+import { displayError, t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowUp, CircleAlert, Square, X } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
@@ -7,28 +8,25 @@ export const ChatComposer = defineComponent({
     const inbox = useInbox()
     const composer = ref<HTMLTextAreaElement>()
 
-    watch(
-      [() => inbox.navigation, () => inbox.activeWorkspaceId],
-      async ([, workspaceId], [, previousWorkspaceId]) => {
-        if (inbox.selectedId || workspaceId !== previousWorkspaceId) return
-        await nextTick()
-        composer.value?.focus()
-      },
-    )
+    watch([() => inbox.navigation, () => inbox.activeWorkspaceId], async ([, workspaceId], [, previousWorkspaceId]) => {
+      if (inbox.selectedId || workspaceId !== previousWorkspaceId) return
+      await nextTick()
+      composer.value?.focus()
+    })
 
     return () => (
       <div class="composer-zone">
         {inbox.live.approvals.map((approval) => (
           <div class="approval" key={approval.id}>
-            <strong>{approval.title}</strong>
+            <strong>{approval.kind ? t(approval.kind) : approval.title}</strong>
             {approval.reason && <p>{approval.reason}</p>}
             {approval.command && <pre>{approval.command}</pre>}
             <div class="approval-actions">
               <button class="quiet-button" onClick={() => void inbox.decide(approval.id, false)}>
-                Decline
+                {t('decline')}
               </button>
               <button class="small-primary" onClick={() => void inbox.decide(approval.id, true)}>
-                Allow once
+                {t('allowOnce')}
               </button>
             </div>
           </div>
@@ -36,8 +34,8 @@ export const ChatComposer = defineComponent({
         {inbox.error && (
           <div class="error" role="alert">
             <CircleAlert size={16} />
-            <span>{inbox.error}</span>
-            <button class="icon-button" aria-label="Dismiss error" onClick={() => (inbox.error = '')}>
+            <span>{displayError(inbox.error)}</span>
+            <button class="icon-button" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
               <X size={15} />
             </button>
           </div>
@@ -53,8 +51,8 @@ export const ChatComposer = defineComponent({
             ref={composer}
             rows={2}
             maxlength={32000}
-            aria-label="Message Codex"
-            placeholder="Message Codex…"
+            aria-label={t('messageCodex')}
+            placeholder={t('messagePlaceholder')}
             value={inbox.draft}
             onInput={(event) => (inbox.draft = (event.target as HTMLTextAreaElement).value)}
             onKeydown={(event) => {
@@ -68,8 +66,8 @@ export const ChatComposer = defineComponent({
             <button
               class="send-button stop"
               type="button"
-              aria-label="Stop reply"
-              title="Stop reply"
+              aria-label={t('stopReply')}
+              title={t('stopReply')}
               onClick={() => void inbox.interrupt()}
             >
               <Square size={15} fill="currentColor" />
@@ -78,8 +76,8 @@ export const ChatComposer = defineComponent({
             <button
               class="send-button"
               type="submit"
-              aria-label="Send message"
-              title="Send message"
+              aria-label={t('sendMessage')}
+              title={t('sendMessage')}
               disabled={!inbox.activeWorkspaceId || !inbox.draft.trim() || inbox.loading || inbox.sending}
             >
               <ArrowUp size={20} />

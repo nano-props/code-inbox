@@ -1,3 +1,4 @@
+import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
 import { useAuth } from '../stores/auth.ts'
@@ -9,7 +10,7 @@ import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
 function formatDate(timestamp: number) {
   const date = new Date(timestamp * 1000)
   return new Intl.DateTimeFormat(
-    undefined,
+    i18n.global.locale.value,
     date.toDateString() === new Date().toDateString()
       ? { hour: 'numeric', minute: '2-digit' }
       : { month: 'short', day: 'numeric' },
@@ -62,7 +63,7 @@ export const ConversationSidebar = defineComponent({
     onUnmounted(() => window.removeEventListener('keydown', keyboardShortcut))
 
     return () => (
-      <aside id="conversation-sidebar" class="sidebar" aria-label="Conversations">
+      <aside id="conversation-sidebar" class="sidebar" aria-label={t('conversations')}>
         <div class="sidebar-heading">
           <span class="brand-icon">
             <Inbox size={17} />
@@ -73,16 +74,16 @@ export const ConversationSidebar = defineComponent({
           <WorkspaceNavigation />
           <div class="sidebar-tools">
             <button class="new-button" onClick={() => inbox.navigate(null)}>
-              <Plus size={16} /> New conversation
+              <Plus size={16} /> {t('newConversation')}
             </button>
             <div class="navigator-heading">
-              <h2>Conversations</h2>
+              <h2>{t('conversations')}</h2>
               <button
                 ref={searchButton}
                 class="icon-button"
                 type="button"
-                aria-label="Filter conversations"
-                title="Filter conversations (Ctrl/⌘+K)"
+                aria-label={t('filterConversations')}
+                title={`${t('filterConversations')} (Ctrl/⌘+K)`}
                 aria-keyshortcuts="Control+K Meta+K"
                 aria-expanded={searchOpen.value}
                 aria-controls="conversation-filter"
@@ -95,8 +96,8 @@ export const ConversationSidebar = defineComponent({
               <Search size={15} />
               <input
                 ref={searchInput}
-                aria-label="Filter loaded conversations"
-                placeholder="Filter conversations"
+                aria-label={t('filterLoadedConversations')}
+                placeholder={t('filterConversations')}
                 value={filter.value}
                 onInput={(event) => (filter.value = (event.target as HTMLInputElement).value)}
                 onKeydown={(event) => {
@@ -109,7 +110,7 @@ export const ConversationSidebar = defineComponent({
               />
             </label>
           </div>
-          <nav class="thread-list" aria-label="Recent conversations">
+          <nav class="thread-list" aria-label={t('recentConversations')}>
             {visibleThreads.value.map((thread) => (
               <button
                 class={['thread', inbox.selectedId === thread.id && 'is-selected']}
@@ -128,11 +129,11 @@ export const ConversationSidebar = defineComponent({
               </button>
             ))}
             {!visibleThreads.value.length && (
-              <p class="no-threads">{filter.value ? 'No matching conversations.' : 'No conversations yet.'}</p>
+              <p class="no-threads">{filter.value ? t('noMatchingConversations') : t('noConversations')}</p>
             )}
             {inbox.threadCursor && (
               <button class="quiet-button more-threads" onClick={() => void inbox.loadMore()}>
-                Load more <ChevronDown size={15} />
+                {t('loadMore')} <ChevronDown size={15} />
               </button>
             )}
           </nav>
@@ -140,15 +141,15 @@ export const ConversationSidebar = defineComponent({
         <div class="sidebar-bottom">
           <div class="connection-label" role="status">
             <span class={['connection', inbox.connection]} />
-            {{ online: 'Connected', offline: 'Reconnecting', connecting: 'Connecting' }[inbox.connection]}
+            {{ online: t('connected'), offline: t('reconnecting'), connecting: t('connecting') }[inbox.connection]}
           </div>
           <AppearanceSettings />
           {auth.required && (
             <button
               class="icon-button"
               type="button"
-              aria-label="Sign out"
-              title="Sign out"
+              aria-label={t('signOut')}
+              title={t('signOut')}
               disabled={auth.busy}
               onClick={async () => {
                 await auth.signOut()

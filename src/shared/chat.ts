@@ -21,6 +21,7 @@ export interface Turn {
 
 export interface Approval {
   id: string
+  kind: 'runCommand' | 'changeFiles'
   title: string
   reason?: string
   command?: string

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { LoaderCircle, MessageCircle, Terminal } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
@@ -49,13 +50,13 @@ export const ChatTranscript = defineComponent({
       <div class="transcript" ref={transcript}>
         {inbox.loading ? (
           <p class="loading" role="status">
-            Loading conversation…
+            {t('loadingConversation')}
           </p>
         ) : (
           <>
             {inbox.turnCursor && (
               <button class="quiet-button earlier" onClick={() => void loadEarlier()} disabled={inbox.loadingOlder}>
-                {inbox.loadingOlder ? 'Loading…' : 'Load earlier messages'}
+                {inbox.loadingOlder ? t('loading') : t('loadEarlier')}
               </button>
             )}
             {!inbox.messages.length && !inbox.pendingMessage && !inbox.active && (
@@ -63,16 +64,16 @@ export const ChatTranscript = defineComponent({
                 <div class="empty-icon">
                   <MessageCircle size={24} stroke-width={1.6} />
                 </div>
-                <h2>Start a conversation</h2>
-                <p>Send a message to Codex to work in this workspace.</p>
+                <h2>{t('startConversation')}</h2>
+                <p>{t('startConversationDescription')}</p>
               </div>
             )}
-            <div class="messages" aria-label="Messages">
+            <div class="messages" aria-label={t('messages')}>
               {inbox.messages.map((message) => (
                 <article
                   class={['message', message.role]}
                   key={message.id}
-                  aria-label={message.role === 'user' ? 'You' : 'Codex'}
+                  aria-label={message.role === 'user' ? t('you') : 'Codex'}
                 >
                   {message.role === 'assistant' && (
                     <span class="avatar">
@@ -90,13 +91,13 @@ export const ChatTranscript = defineComponent({
                     (entry) => entry.id === message.id && entry.role === 'user' && entry.text === inbox.pendingMessage,
                   ),
                 ) && (
-                  <article class="message user pending" aria-label="Sending">
+                  <article class="message user pending" aria-label={t('sending')}>
                     <div class="bubble">{inbox.pendingMessage}</div>
                   </article>
                 )}
               {inbox.active && (
                 <p class="working" role="status">
-                  <LoaderCircle size={14} /> Codex is working
+                  <LoaderCircle size={14} /> {t('working')}
                 </p>
               )}
               {inbox.live.turn?.error && (

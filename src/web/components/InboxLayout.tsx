@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts'
 import { defineComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChatComposer } from './ChatComposer.tsx'
@@ -29,7 +30,7 @@ export const InboxLayout = defineComponent({
     return () => (
       <main class={['shell', mobileChat.value && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}>
         <ConversationSidebar onReveal={() => (mobileChat.value = false)} />
-        <section class="chat" aria-label="Chat">
+        <section class="chat" aria-label={t('chat')}>
           <ConversationToolbar onBack={() => (mobileChat.value = false)} />
           <ChatTranscript />
           <ChatComposer />

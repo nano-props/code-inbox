@@ -1,0 +1,29 @@
+export const appErrors = {
+  incorrectPassword: 'Incorrect password',
+  signInRequired: 'Sign in to continue',
+  invalidWorkspacePath: 'Enter an absolute directory path on the server',
+  workspaceUnavailable: 'The server cannot open that directory',
+  workspaceNotFound: 'Workspace not found',
+  invalidMessage: 'Enter a message of up to 32,000 characters',
+  invalidTitle: 'Enter a title of up to 120 characters',
+  invalidApproval: 'Invalid approval decision',
+  wrongWorkspace: 'Conversation is outside this workspace',
+  replyRunning: 'A reply is already running in this conversation',
+  approvalResolved: 'This approval is no longer pending',
+  networkError: 'Unable to connect to the server',
+}
+
+export type AppErrorCode = keyof typeof appErrors
+
+export function isAppErrorCode(value: unknown): value is AppErrorCode {
+  return typeof value === 'string' && Object.hasOwn(appErrors, value)
+}
+
+export class AppError extends Error {
+  constructor(
+    readonly code: AppErrorCode,
+    readonly status: 400 | 401 | 404 | 502 = 400,
+  ) {
+    super(appErrors[code])
+  }
+}

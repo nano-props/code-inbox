@@ -30,6 +30,9 @@ The first launch registers the working directory when no initial path is supplie
 Conversation links use `/workspaces/<workspace-id>/conversations/<thread-id>`.
 Open or refresh a conversation link directly to return to that conversation after signing in.
 
+The interface follows the browser language by default. Choose English, 简体中文, 日本語,
+or 한국어 under **Settings → Language**. The preference is saved in the browser.
+
 Enter sends a message and Shift+Enter inserts a new line. Closing a tab leaves the
 server and active replies running. Stopping the server with Ctrl+C or SIGTERM stops its
 App Server child.

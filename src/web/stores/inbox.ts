@@ -3,9 +3,10 @@ import { computed, ref, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
 import type { LiveThread, Thread, Turn, Workspace } from '../../shared/chat.ts'
 import { api, unauthorizedEvent } from '../api.ts'
+import { asError, t } from '../i18n/index.ts'
 import { preference, remember } from './preferences.ts'
 
-export const titleFor = (thread: Thread) => thread.name || thread.preview || 'New conversation'
+export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
 const workspaceKey = 'codex-inbox.workspace'
 
 function inboxLocation(
@@ -18,7 +19,6 @@ function inboxLocation(
     : { name: 'workspace', params: { workspaceId }, query }
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const byId = <T extends { id: string }>(entries: T[]) => [
   ...new Map(entries.map((entry) => [entry.id, entry])).values(),
 ]
@@ -41,7 +41,7 @@ export const useInbox = defineStore('inbox', () => {
   const navigation = ref(0)
   const pendingMessage = computed(() => (pending.value?.version === navigation.value ? pending.value.text : ''))
   const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
-  const error = ref('')
+  const error = ref<Error | null>(null)
   const sending = ref(false)
   const loading = ref(false)
   const loadingOlder = ref(false)
@@ -54,7 +54,7 @@ export const useInbox = defineStore('inbox', () => {
   const active = computed(() => live.value.turn?.status === 'inProgress')
   const allTurns = computed(() => byId([...turns.value, ...(live.value.turn ? [live.value.turn] : [])]))
   const messages = computed(() => allTurns.value.flatMap((turn) => turn.messages).filter((message) => message.text))
-  const threadTitle = computed(() => (selected.value ? titleFor(selected.value) : 'New conversation'))
+  const threadTitle = computed(() => (selected.value ? titleFor(selected.value) : t('newConversation')))
 
   function acceptLive(state: LiveThread) {
     if (state.revision >= live.value.revision) live.value = state
@@ -79,7 +79,7 @@ export const useInbox = defineStore('inbox', () => {
 
   function syncList() {
     clearTimeout(listTimer)
-    listTimer = setTimeout(() => void refreshList().catch((cause) => (error.value = errorText(cause))), 350)
+    listTimer = setTimeout(() => void refreshList().catch((cause) => (error.value = asError(cause))), 350)
   }
 
   async function openThread(id: string | null) {
@@ -90,7 +90,7 @@ export const useInbox = defineStore('inbox', () => {
     turns.value = []
     turnCursor.value = null
     draft.value = ''
-    error.value = ''
+    error.value = null
     loading.value = Boolean(id)
     loadingOlder.value = false
     if (!id) return
@@ -102,7 +102,7 @@ export const useInbox = defineStore('inbox', () => {
       turnCursor.value = history.nextCursor
       acceptLive(history.live)
     } catch (cause) {
-      if (version === navigation.value) error.value = errorText(cause)
+      if (version === navigation.value) error.value = asError(cause)
     } finally {
       if (version === navigation.value) loading.value = false
     }
@@ -114,7 +114,7 @@ export const useInbox = defineStore('inbox', () => {
     const run = lifecycle
     const result = replace ? router.replace(destination) : router.push(destination)
     void result.catch((cause) => {
-      if (run === lifecycle) error.value = errorText(cause)
+      if (run === lifecycle) error.value = asError(cause)
     })
   }
 
@@ -154,7 +154,7 @@ export const useInbox = defineStore('inbox', () => {
     void openThread(thread)
     connect(id)
     void refreshList().catch((cause) => {
-      if (activeWorkspaceId.value === id) error.value = errorText(cause)
+      if (activeWorkspaceId.value === id) error.value = asError(cause)
     })
   }
 
@@ -183,7 +183,7 @@ export const useInbox = defineStore('inbox', () => {
       turns.value = byId([...earlier.turns.reverse(), ...turns.value])
       turnCursor.value = earlier.nextCursor
     } catch (cause) {
-      if (version === navigation.value) error.value = errorText(cause)
+      if (version === navigation.value) error.value = asError(cause)
     } finally {
       if (version === navigation.value) loadingOlder.value = false
     }
@@ -199,7 +199,7 @@ export const useInbox = defineStore('inbox', () => {
     sending.value = true
     pending.value = { version, text }
     draft.value = ''
-    error.value = ''
+    error.value = null
     try {
       const result = await api.send(workspaceId, text, id ?? undefined)
       if (run !== lifecycle) return
@@ -219,14 +219,14 @@ export const useInbox = defineStore('inbox', () => {
         acceptLive(result.live)
         // A later reply may finish between the POST response and the stream reconnect.
         void refreshCurrent(result.thread.id, version).catch((cause) => {
-          if (version === navigation.value) error.value = errorText(cause)
+          if (version === navigation.value) error.value = asError(cause)
         })
       }
       if (workspaceId === activeWorkspaceId.value) syncList()
     } catch (cause) {
       if (version === navigation.value) {
         if (!draft.value) draft.value = text
-        error.value = errorText(cause)
+        error.value = asError(cause)
       }
     } finally {
       if (run === lifecycle) {
@@ -259,9 +259,9 @@ export const useInbox = defineStore('inbox', () => {
         initialConnection = false
       } else {
         live.value = { ...live.value, revision: 0 }
-        void refreshList().catch((cause) => (error.value = errorText(cause)))
+        void refreshList().catch((cause) => (error.value = asError(cause)))
         const id = selectedId.value
-        if (id) void refreshCurrent(id).catch((cause) => (error.value = errorText(cause)))
+        if (id) void refreshCurrent(id).catch((cause) => (error.value = asError(cause)))
       }
     }
     stream.onerror = () => {
@@ -287,11 +287,11 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   async function act(action: () => Promise<unknown>) {
-    error.value = ''
+    error.value = null
     try {
       await action()
     } catch (cause) {
-      error.value = errorText(cause)
+      error.value = asError(cause)
     }
   }
 
@@ -304,7 +304,7 @@ export const useInbox = defineStore('inbox', () => {
       workspaces.value = catalog.workspaces
       stopRoute = watch(appRouter.currentRoute, (route) => applyRoute(route, catalog.defaultId), { immediate: true })
     } catch (cause) {
-      if (run === lifecycle) error.value = errorText(cause)
+      if (run === lifecycle) error.value = asError(cause)
     }
   }
 
@@ -330,7 +330,7 @@ export const useInbox = defineStore('inbox', () => {
     sending.value = false
     loading.value = false
     loadingOlder.value = false
-    error.value = ''
+    error.value = null
     threadCursor.value = null
     turnCursor.value = null
     connection.value = 'connecting'
@@ -350,7 +350,7 @@ export const useInbox = defineStore('inbox', () => {
       syncList()
       return true
     } catch (cause) {
-      error.value = errorText(cause)
+      error.value = asError(cause)
       return false
     }
   }

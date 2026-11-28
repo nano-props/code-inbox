@@ -1,3 +1,4 @@
+import { asError, displayError, t } from '../i18n/index.ts'
 import { defineComponent, ref } from 'vue'
 import { Folder, Plus, X } from '@lucide/vue'
 import {
@@ -23,14 +24,14 @@ export const WorkspaceNavigation = defineComponent({
     const pathInput = ref<HTMLInputElement>()
     const adding = ref(false)
     const path = ref('')
-    const error = ref('')
+    const error = ref<Error | null>(null)
     const saving = ref(false)
 
     function updateDialog(open: boolean) {
       if (saving.value) return
       if (open) {
         path.value = ''
-        error.value = ''
+        error.value = null
       }
       adding.value = open
     }
@@ -66,12 +67,12 @@ export const WorkspaceNavigation = defineComponent({
       event.preventDefault()
       if (saving.value || !path.value.trim()) return
       saving.value = true
-      error.value = ''
+      error.value = null
       try {
         await inbox.addWorkspace(path.value)
         adding.value = false
       } catch (cause) {
-        error.value = cause instanceof Error ? cause.message : String(cause)
+        error.value = asError(cause)
       } finally {
         saving.value = false
       }
@@ -80,10 +81,10 @@ export const WorkspaceNavigation = defineComponent({
     return () => (
       <nav class="workspace-navigation" aria-labelledby="workspace-heading">
         <div class="navigator-heading">
-          <h2 id="workspace-heading">Workspaces</h2>
+          <h2 id="workspace-heading">{t('workspaces')}</h2>
           <DialogRoot open={adding.value} onUpdate:open={updateDialog}>
             <DialogTrigger asChild>
-              <button class="icon-button" type="button" aria-label="Add workspace" title="Add workspace">
+              <button class="icon-button" type="button" aria-label={t('addWorkspace')} title={t('addWorkspace')}>
                 <Plus size={16} />
               </button>
             </DialogTrigger>
@@ -97,16 +98,21 @@ export const WorkspaceNavigation = defineComponent({
                 }}
               >
                 <header class="settings-heading">
-                  <DialogTitle>Add workspace</DialogTitle>
+                  <DialogTitle>{t('addWorkspace')}</DialogTitle>
                   <DialogClose asChild>
-                    <button class="icon-button" type="button" aria-label="Close add workspace" disabled={saving.value}>
+                    <button
+                      class="icon-button"
+                      type="button"
+                      aria-label={t('closeAddWorkspace')}
+                      disabled={saving.value}
+                    >
                       <X size={17} />
                     </button>
                   </DialogClose>
                 </header>
                 <form class="workspace-form" onSubmit={add}>
-                  <DialogDescription>Enter a directory on the machine running Codex Inbox.</DialogDescription>
-                  <label for="workspace-path">Workspace directory</label>
+                  <DialogDescription>{t('workspaceDescription')}</DialogDescription>
+                  <label for="workspace-path">{t('workspaceDirectory')}</label>
                   <input
                     id="workspace-path"
                     ref={pathInput}
@@ -116,17 +122,17 @@ export const WorkspaceNavigation = defineComponent({
                   />
                   {error.value && (
                     <p class="workspace-form-error" role="alert">
-                      {error.value}
+                      {displayError(error.value)}
                     </p>
                   )}
                   <div class="workspace-form-actions">
                     <DialogClose asChild>
                       <button type="button" class="quiet-button" disabled={saving.value}>
-                        Cancel
+                        {t('cancel')}
                       </button>
                     </DialogClose>
                     <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()}>
-                      {saving.value ? 'Adding…' : 'Add workspace'}
+                      {saving.value ? t('addingWorkspace') : t('addWorkspace')}
                     </button>
                   </div>
                 </form>

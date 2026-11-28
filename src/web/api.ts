@@ -1,3 +1,5 @@
+import { AppError, isAppErrorCode } from '../shared/errors.ts'
+import { t } from './i18n/index.ts'
 import type { LiveThread, Page, Thread, Turn, Workspace } from '../shared/chat.ts'
 
 export interface AuthStatus {
@@ -24,13 +26,18 @@ async function request<T>(path: string, body?: object): Promise<T> {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
-  )
+  ).catch(() => {
+    throw new AppError('networkError')
+  })
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/auth')) {
       window.dispatchEvent(new Event(unauthorizedEvent))
     }
     const payload = await response.json().catch(() => null)
-    throw new Error(payload?.error || `Request failed (${response.status})`)
+    if (isAppErrorCode(payload?.code)) throw new AppError(payload.code)
+    throw new Error(
+      typeof payload?.error === 'string' ? payload.error : t('requestFailed', { status: response.status }),
+    )
   }
   return response.json()
 }

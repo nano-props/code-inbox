@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { AppError } from '../../shared/errors.ts'
+import { asError } from '../i18n/index.ts'
 import { api } from '../api.ts'
 import type { AuthStatus } from '../api.ts'
 
@@ -7,7 +9,7 @@ export const useAuth = defineStore('auth', () => {
   const phase = ref<'loading' | 'ready' | 'login' | 'error'>('loading')
   const required = ref(false)
   const busy = ref(false)
-  const error = ref('')
+  const error = ref<Error | null>(null)
 
   function update(status: AuthStatus) {
     required.value = status.required
@@ -16,23 +18,23 @@ export const useAuth = defineStore('auth', () => {
 
   async function start() {
     phase.value = 'loading'
-    error.value = ''
+    error.value = null
     try {
       update(await api.auth())
     } catch (cause) {
       phase.value = 'error'
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = asError(cause)
     }
   }
 
   async function signIn(password: string) {
     if (busy.value) return
     busy.value = true
-    error.value = ''
+    error.value = null
     try {
       update(await api.login(password))
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = asError(cause)
     } finally {
       busy.value = false
     }
@@ -41,11 +43,11 @@ export const useAuth = defineStore('auth', () => {
   async function signOut() {
     if (busy.value) return
     busy.value = true
-    error.value = ''
+    error.value = null
     try {
       update(await api.logout())
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = asError(cause)
     } finally {
       busy.value = false
     }
@@ -54,7 +56,7 @@ export const useAuth = defineStore('auth', () => {
   function showLogin() {
     if (phase.value === 'ready') {
       phase.value = 'login'
-      error.value = 'Sign in to continue.'
+      error.value = new AppError('signInRequired', 401)
     }
   }
 

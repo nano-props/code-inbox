@@ -9,6 +9,7 @@ import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
+import { AppError } from '../shared/errors.ts'
 import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
 import { inboxAuth } from './auth.ts'
@@ -36,7 +37,7 @@ const chat = conversations(codex)
 
 function requestWorkspace(c: Context) {
   const selected = registry.get(c.req.query('workspace'))
-  if (!selected) throw new HTTPException(404, { message: 'Workspace not found' })
+  if (!selected) throw new AppError('workspaceNotFound', 404)
   return selected
 }
 const shutdown = new AbortController()
@@ -100,7 +101,7 @@ if (!shutdown.signal.aborted) {
   app.post('/api/auth/login', async (c) => {
     const input = await c.req.json().catch(() => null)
     if (typeof input?.password !== 'string' || !auth.verify(input.password)) {
-      return c.json({ error: 'Incorrect password' }, 401)
+      throw new AppError('incorrectPassword', 401)
     }
     auth.issue(c)
     return c.json({ required: true, signedIn: true })
@@ -110,10 +111,13 @@ if (!shutdown.signal.aborted) {
     return c.json({ required: true, signedIn: false })
   })
   app.use('/api/*', async (c, next) => {
-    if (!auth.authenticated(c)) return c.json({ error: 'Sign in to continue' }, 401)
+    if (!auth.authenticated(c)) throw new AppError('signInRequired', 401)
     await next()
   })
   app.onError((error, c) => {
+    if (error instanceof AppError) {
+      return c.json({ error: error.message, code: error.code }, error.status)
+    }
     if (error instanceof HTTPException) return error.getResponse()
     return c.json({ error: error.message }, 502)
   })
@@ -126,10 +130,10 @@ if (!shutdown.signal.aborted) {
     const body = await c.req.json().catch(() => null)
     const input = typeof body?.path === 'string' ? body.path.trim() : ''
     if (!input || (!isAbsolute(input) && !input.startsWith('~/'))) {
-      return c.json({ error: 'Enter an absolute directory path on the server' }, 400)
+      throw new AppError('invalidWorkspacePath')
     }
     const path = await workspacePath(input).catch(() => undefined)
-    if (!path) return c.json({ error: 'The server cannot open that directory' }, 400)
+    if (!path) throw new AppError('workspaceUnavailable')
     return c.json(await registry.add(path))
   })
   app.get('/api/threads', async (c) => c.json(await chat.list(requestWorkspace(c).path, c.req.query('cursor'))))
@@ -140,7 +144,7 @@ if (!shutdown.signal.aborted) {
     const body = await c.req.json().catch(() => null)
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
-      return c.json({ error: 'Enter a message of up to 32,000 characters' }, 400)
+      throw new AppError('invalidMessage')
     }
     return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text))
   })
@@ -151,14 +155,14 @@ if (!shutdown.signal.aborted) {
   app.post('/api/threads/:id/name', async (c) => {
     const body = await c.req.json().catch(() => null)
     const name = typeof body?.name === 'string' ? body.name.trim() : ''
-    if (!name || name.length > 120) return c.json({ error: 'Enter a title of up to 120 characters' }, 400)
+    if (!name || name.length > 120) throw new AppError('invalidTitle')
     await chat.rename(requestWorkspace(c).path, c.req.param('id'), name)
     return c.json({ ok: true })
   })
   app.post('/api/threads/:id/approval', async (c) => {
     const body = await c.req.json().catch(() => null)
     if (typeof body?.id !== 'string' || typeof body.accept !== 'boolean') {
-      return c.json({ error: 'Invalid approval decision' }, 400)
+      throw new AppError('invalidApproval')
     }
     chat.decide(requestWorkspace(c).path, c.req.param('id'), body.id, body.accept)
     return c.json({ ok: true })
