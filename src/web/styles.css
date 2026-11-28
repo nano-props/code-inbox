@@ -589,7 +589,8 @@ button:disabled {
 .select-control svg {
   color: var(--muted);
 }
-.select-menu {
+.select-menu,
+.workspace-menu {
   z-index: 12;
   min-width: var(--reka-select-trigger-width);
   padding: 0.2rem;
@@ -625,6 +626,10 @@ button:disabled {
   display: grid;
   gap: 0.15rem;
 }
+.workspace-entry {
+  position: relative;
+  min-width: 0;
+}
 .workspace-row {
   display: flex;
   width: 100%;
@@ -633,6 +638,7 @@ button:disabled {
   align-items: center;
   gap: 0.55rem;
   padding: 0.25rem 0.55rem;
+  padding-inline-end: 2.35rem;
   border-radius: 0.375rem;
   text-align: left;
   font-size: 0.82rem;
@@ -656,6 +662,41 @@ button:disabled {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.workspace-menu-trigger {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 0.2rem;
+  transform: translateY(-50%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace-menu-trigger {
+    opacity: 0;
+  }
+  .workspace-entry:hover .workspace-menu-trigger,
+  .workspace-entry:focus-within .workspace-menu-trigger,
+  .workspace-menu-trigger[data-state='open'] {
+    opacity: 1;
+  }
+}
+.workspace-close-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.3rem;
+  color: var(--goblin-status-danger-text);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.workspace-close-item[data-highlighted] {
+  outline: 0;
+  background: var(--goblin-status-danger-surface);
+}
+.workspace-close-error {
+  padding: 0.35rem 0.55rem;
+  color: var(--goblin-status-danger-text);
+  font-size: 0.82rem;
 }
 .workspace-form {
   display: grid;

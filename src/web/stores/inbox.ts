@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
-import type { LiveThread, Thread, Turn, Workspace } from '../../shared/chat.ts'
-import { api, unauthorizedEvent } from '../api.ts'
+import type { LiveThread, Thread, Turn, Workspace, WorkspaceCatalog } from '../../shared/chat.ts'
+import { api } from '../api.ts'
 import { asError, t } from '../i18n/index.ts'
 import { preference, remember } from './preferences.ts'
 
@@ -14,6 +14,7 @@ function inboxLocation(
   threadId: string | null,
   query: RouteLocationNormalizedLoaded['query'],
 ): RouteLocationRaw {
+  if (!workspaceId) return { name: 'home', query }
   return threadId
     ? { name: 'conversation', params: { workspaceId, threadId }, query }
     : { name: 'workspace', params: { workspaceId }, query }
@@ -26,6 +27,7 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
+  let defaultWorkspaceId: string | null = null
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
   let stopRoute: (() => void) | undefined
@@ -124,7 +126,7 @@ export const useInbox = defineStore('inbox', () => {
     else goTo(activeWorkspaceId.value, id)
   }
 
-  function applyRoute(route: RouteLocationNormalizedLoaded, defaultWorkspaceId: string) {
+  function applyRoute(route: RouteLocationNormalizedLoaded) {
     const legacy = route.name === 'home' ? new URLSearchParams(route.hash.slice(1)) : null
     const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : legacy?.get('workspace')
     const thread = typeof route.params.threadId === 'string' ? route.params.threadId : legacy?.get('thread') || null
@@ -133,6 +135,11 @@ export const useInbox = defineStore('inbox', () => {
       (entry) => entry.id === (requested || (thread ? defaultWorkspaceId : saved)),
     )
     const workspaceId = workspace?.id ?? defaultWorkspaceId
+    if (!workspaceId) {
+      if (activeWorkspaceId.value) activateWorkspace('', null)
+      if (route.name !== 'home' || route.hash) goTo('', null, true)
+      return
+    }
     const selectedThread = !requested || workspace ? thread : null
     if (route.name === 'home' || !workspace) {
       goTo(workspaceId, selectedThread, true)
@@ -143,7 +150,6 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function activateWorkspace(id: string, thread: string | null) {
-    if (!id) return
     activeWorkspaceId.value = id
     remember(workspaceKey, id)
     ++listRequest
@@ -164,11 +170,32 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   async function addWorkspace(path: string) {
-    const entry = await api.addWorkspace(path)
-    if (!workspaces.value.some((workspace) => workspace.id === entry.id)) {
-      workspaces.value = [...workspaces.value, entry]
-    }
-    switchWorkspace(entry.id)
+    const run = lifecycle
+    const catalog = await api.addWorkspace(path)
+    if (run !== lifecycle) return
+    updateCatalog(catalog)
+    switchWorkspace(catalog.id)
+  }
+
+  function updateCatalog(catalog: WorkspaceCatalog) {
+    workspaces.value = catalog.workspaces
+    defaultWorkspaceId = catalog.defaultId
+  }
+
+  async function closeWorkspace(id: string) {
+    const run = lifecycle
+    const catalog = await api.closeWorkspace(id)
+    if (run !== lifecycle) return
+    const previous = workspaces.value
+    const routeId = router?.currentRoute.value.params.workspaceId
+    const selected = typeof routeId === 'string' ? routeId : activeWorkspaceId.value
+    updateCatalog(catalog)
+    const remaining = new Set(workspaces.value.map((workspace) => workspace.id))
+    if (!selected || remaining.has(selected)) return
+    const index = previous.findIndex((workspace) => workspace.id === selected)
+    const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
+      ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
+    goTo(next?.id ?? catalog.defaultId ?? '', null, true)
   }
 
   async function loadEarlier() {
@@ -248,7 +275,9 @@ export const useInbox = defineStore('inbox', () => {
 
   function connect(workspaceId: string) {
     events?.close()
+    events = undefined
     connection.value = 'connecting'
+    if (!workspaceId) return
     let initialConnection = true
     const stream = api.events(workspaceId)
     events = stream
@@ -267,9 +296,11 @@ export const useInbox = defineStore('inbox', () => {
     stream.onerror = () => {
       if (stream !== events) return
       connection.value = 'offline'
-      void api.auth().then(
-        (status) => {
-          if (stream === events && !status.signedIn) window.dispatchEvent(new Event(unauthorizedEvent))
+      void api.workspaces().then(
+        (catalog) => {
+          if (stream !== events || catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
+          updateCatalog(catalog)
+          if (router) applyRoute(router.currentRoute.value)
         },
         () => {},
       )
@@ -301,8 +332,8 @@ export const useInbox = defineStore('inbox', () => {
     try {
       const catalog = await api.workspaces()
       if (run !== lifecycle) return
-      workspaces.value = catalog.workspaces
-      stopRoute = watch(appRouter.currentRoute, (route) => applyRoute(route, catalog.defaultId), { immediate: true })
+      updateCatalog(catalog)
+      stopRoute = watch(appRouter.currentRoute, applyRoute, { immediate: true })
     } catch (cause) {
       if (run === lifecycle) error.value = asError(cause)
     }
@@ -319,6 +350,7 @@ export const useInbox = defineStore('inbox', () => {
     stopRoute = undefined
     router = undefined
     activeWorkspaceId.value = ''
+    defaultWorkspaceId = null
     workspaces.value = []
     threads.value = []
     selectedId.value = null
@@ -370,6 +402,7 @@ export const useInbox = defineStore('inbox', () => {
     workspaces,
     activeWorkspaceId,
     addWorkspace,
+    closeWorkspace,
     switchWorkspace,
     threads,
     threadCursor,

@@ -123,9 +123,7 @@ if (!shutdown.signal.aborted) {
   })
 
   app.get('/api/workspace', (c) => c.json({ workspace: requestWorkspace(c).path }))
-  app.get('/api/workspaces', (c) => c.json({
-    workspaces: registry.list(), defaultId: registry.defaultWorkspace.id,
-  }))
+  app.get('/api/workspaces', (c) => c.json(registry.catalog()))
   app.post('/api/workspaces', async (c) => {
     const body = await c.req.json().catch(() => null)
     const input = typeof body?.path === 'string' ? body.path.trim() : ''
@@ -134,7 +132,12 @@ if (!shutdown.signal.aborted) {
     }
     const path = await workspacePath(input).catch(() => undefined)
     if (!path) throw new AppError('workspaceUnavailable')
-    return c.json(await registry.add(path))
+    const entry = await registry.add(path)
+    return c.json({ ...entry, ...registry.catalog() })
+  })
+  app.post('/api/workspaces/:id/close', async (c) => {
+    await registry.remove(c.req.param('id'))
+    return c.json(registry.catalog())
   })
   app.get('/api/threads', async (c) => c.json(await chat.list(requestWorkspace(c).path, c.req.query('cursor'))))
   app.get('/api/threads/:id', async (c) => {
@@ -168,7 +171,7 @@ if (!shutdown.signal.aborted) {
     return c.json({ ok: true })
   })
   app.get('/api/events', (c) => {
-    const { path } = requestWorkspace(c)
+    const { id, path } = requestWorkspace(c)
     const signal = AbortSignal.any([c.req.raw.signal, shutdown.signal])
     const encoder = new TextEncoder()
     const dirty = new Set<string>()
@@ -187,7 +190,7 @@ if (!shutdown.signal.aborted) {
           dirty.clear()
         }, 80)
         const ping = setInterval(() => {
-          if (!auth.authenticated(c)) return abort()
+          if (!auth.authenticated(c) || !registry.get(id)) return abort()
           if ((controller.desiredSize ?? 0) > 0) write(': keepalive\n\n')
         }, 15_000)
         const abort = () => {

@@ -17,7 +17,7 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
     throw error
   })
-  const entries: Workspace[] = data ? JSON.parse(data) : []
+  let entries: Workspace[] = data ? JSON.parse(data) : []
   if (
     !Array.isArray(entries) ||
     entries.some(
@@ -29,23 +29,8 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
 
   let queue = Promise.resolve()
 
-  function add(path: string): Promise<Workspace> {
-    const result = queue.then(async () => {
-      const existing = entries.find((entry) => entry.path === path)
-      if (existing) return existing
-
-      const workspace = { id: randomUUID(), path }
-      await mkdir(dataDir, { recursive: true, mode: 0o700 })
-      const temp = filename + '.' + randomUUID()
-      try {
-        await writeFile(temp, JSON.stringify([...entries, workspace], null, 2) + '\n', { mode: 0o600, flag: 'wx' })
-        await rename(temp, filename)
-      } finally {
-        await rm(temp, { force: true })
-      }
-      entries.push(workspace)
-      return workspace
-    })
+  function enqueue<T>(change: () => Promise<T>) {
+    const result = queue.then(change)
     queue = result.then(
       () => {},
       () => {},
@@ -53,11 +38,45 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     return result
   }
 
-  const defaultWorkspace = pinInitial || !entries.length ? await add(initialPath) : entries[0]
+  async function save(next: Workspace[]) {
+    await mkdir(dataDir, { recursive: true, mode: 0o700 })
+    const temp = filename + '.' + randomUUID()
+    try {
+      await writeFile(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      await rename(temp, filename)
+    } finally {
+      await rm(temp, { force: true })
+    }
+    entries = next
+  }
+
+  function add(path: string) {
+    return enqueue(async () => {
+      const existing = entries.find((entry) => entry.path === path)
+      if (existing) return existing
+
+      const workspace = { id: randomUUID(), path }
+      await save([...entries, workspace])
+      return workspace
+    })
+  }
+
+  function remove(id: string) {
+    return enqueue(async () => {
+      const remaining = entries.filter((entry) => entry.id !== id)
+      if (remaining.length !== entries.length) await save(remaining)
+    })
+  }
+
+  function defaultWorkspace() {
+    return (pinInitial ? entries.find((entry) => entry.path === initialPath) : undefined) ?? entries[0]
+  }
+
+  if (!data) await add(initialPath)
   return {
-    defaultWorkspace,
-    list: () => [...entries],
-    get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace),
+    catalog: () => ({ workspaces: [...entries], defaultId: defaultWorkspace()?.id ?? null }),
+    get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace()),
     add,
+    remove,
   }
 }

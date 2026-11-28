@@ -51,6 +51,9 @@ then `bun run start`.
 | `INBOX_CODEX_BIN` | `codex` from PATH |
 | `INBOX_PASSWORD` | A random password generated at every startup when unset or empty. |
 
+Use the workspace row menu to close a workspace. Codex Inbox remembers which workspaces are open,
+even when the list is empty. Closing a workspace leaves its directory and Codex conversations intact.
+
 Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
 generates a new random password and prints it in the startup log. Set
 `INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.

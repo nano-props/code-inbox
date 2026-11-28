@@ -1,6 +1,6 @@
 import { AppError, isAppErrorCode } from '../shared/errors.ts'
 import { t } from './i18n/index.ts'
-import type { LiveThread, Page, Thread, Turn, Workspace } from '../shared/chat.ts'
+import type { LiveThread, Page, Thread, Turn, Workspace, WorkspaceCatalog } from '../shared/chat.ts'
 
 export interface AuthStatus {
   required: boolean
@@ -53,8 +53,9 @@ export const api = {
   auth: () => request<AuthStatus>('/auth'),
   login: (password: string) => request<AuthStatus>('/auth/login', { password }),
   logout: () => request<AuthStatus>('/auth/logout', {}),
-  workspaces: () => request<{ workspaces: Workspace[]; defaultId: string }>('/workspaces'),
-  addWorkspace: (path: string) => request<Workspace>('/workspaces', { path }),
+  workspaces: () => request<WorkspaceCatalog>('/workspaces'),
+  addWorkspace: (path: string) => request<Workspace & WorkspaceCatalog>('/workspaces', { path }),
+  closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
   events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
   threads: (workspace: string, cursor?: string) => request<Page<Thread>>(inWorkspace('/threads', workspace, cursor)),
   history: (workspace: string, id: string, cursor?: string) =>

@@ -43,3 +43,8 @@ export interface Workspace {
   id: string
   path: string
 }
+
+export interface WorkspaceCatalog {
+  workspaces: Workspace[]
+  defaultId: string | null
+}

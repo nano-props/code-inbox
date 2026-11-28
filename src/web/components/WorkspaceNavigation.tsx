@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '../i18n/index.ts'
-import { defineComponent, ref } from 'vue'
-import { Folder, Plus, X } from '@lucide/vue'
+import { defineComponent, nextTick, ref } from 'vue'
+import { Folder, MoreHorizontal, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -10,6 +10,11 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
 } from 'reka-ui'
 import { useInbox } from '../stores/inbox.ts'
 
@@ -21,11 +26,14 @@ export const WorkspaceNavigation = defineComponent({
   setup() {
     const inbox = useInbox()
     const list = ref<HTMLUListElement>()
+    const addButton = ref<HTMLButtonElement>()
     const pathInput = ref<HTMLInputElement>()
     const adding = ref(false)
     const path = ref('')
     const error = ref<Error | null>(null)
     const saving = ref(false)
+    const closing = ref(false)
+    const closeError = ref<Error | null>(null)
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -59,7 +67,7 @@ export const WorkspaceNavigation = defineComponent({
       const workspace = inbox.workspaces[next]
       if (workspace) {
         inbox.switchWorkspace(workspace.id)
-        list.value?.querySelectorAll('button')[next]?.focus()
+        list.value?.querySelectorAll<HTMLButtonElement>('.workspace-row')[next]?.focus()
       }
     }
 
@@ -78,13 +86,38 @@ export const WorkspaceNavigation = defineComponent({
       }
     }
 
+    async function close(id: string, index: number) {
+      if (closing.value || saving.value) return
+      closing.value = true
+      closeError.value = null
+      try {
+        await inbox.closeWorkspace(id)
+      } catch (cause) {
+        closeError.value = asError(cause)
+        return
+      } finally {
+        closing.value = false
+      }
+      await nextTick()
+      const rows = list.value?.querySelectorAll<HTMLButtonElement>('.workspace-row')
+      const next = rows?.[index] ?? rows?.[index - 1] ?? addButton.value
+      next?.focus()
+    }
+
     return () => (
       <nav class="workspace-navigation" aria-labelledby="workspace-heading">
         <div class="navigator-heading">
           <h2 id="workspace-heading">{t('workspaces')}</h2>
           <DialogRoot open={adding.value} onUpdate:open={updateDialog}>
             <DialogTrigger asChild>
-              <button class="icon-button" type="button" aria-label={t('addWorkspace')} title={t('addWorkspace')}>
+              <button
+                ref={addButton}
+                class="icon-button"
+                type="button"
+                aria-label={t('addWorkspace')}
+                title={t('addWorkspace')}
+                disabled={closing.value}
+              >
                 <Plus size={16} />
               </button>
             </DialogTrigger>
@@ -142,7 +175,7 @@ export const WorkspaceNavigation = defineComponent({
         </div>
         <ul class="workspace-list" ref={list}>
           {inbox.workspaces.map((workspace, index) => (
-            <li key={workspace.id}>
+            <li class="workspace-entry" key={workspace.id}>
               <button
                 class={['workspace-row', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
                 type="button"
@@ -155,9 +188,29 @@ export const WorkspaceNavigation = defineComponent({
                 <Folder size={15} aria-hidden="true" />
                 <span>{folderName(workspace.path)}</span>
               </button>
+              <DropdownMenuRoot>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    class="icon-button workspace-menu-trigger"
+                    type="button"
+                    aria-label={t('workspaceActions', { name: folderName(workspace.path) })}
+                    disabled={closing.value || saving.value}
+                  >
+                    <MoreHorizontal size={16} aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuContent class="workspace-menu" align="end" sideOffset={4}>
+                    <DropdownMenuItem class="workspace-close-item" onSelect={() => void close(workspace.id, index)}>
+                      <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenuPortal>
+              </DropdownMenuRoot>
             </li>
           ))}
         </ul>
+        {closeError.value && <p class="workspace-close-error" role="alert">{displayError(closeError.value)}</p>}
       </nav>
     )
   },

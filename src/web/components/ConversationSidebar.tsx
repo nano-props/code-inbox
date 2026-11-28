@@ -74,7 +74,7 @@ export const ConversationSidebar = defineComponent({
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">
-            <button class="new-button" onClick={() => inbox.navigate(null)}>
+            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => inbox.navigate(null)}>
               <Plus size={16} /> {t('newConversation')}
             </button>
             <div class="navigator-heading">
@@ -129,7 +129,7 @@ export const ConversationSidebar = defineComponent({
                 <time datetime={new Date(thread.updatedAt * 1000).toISOString()}>{formatDate(thread.updatedAt)}</time>
               </button>
             ))}
-            {!visibleThreads.value.length && (
+            {inbox.activeWorkspaceId && !visibleThreads.value.length && (
               <p class="no-threads">{filter.value ? t('noMatchingConversations') : t('noConversations')}</p>
             )}
             {inbox.threadCursor && (
@@ -141,8 +141,12 @@ export const ConversationSidebar = defineComponent({
         </ScrollArea>
         <div class="sidebar-bottom">
           <div class="connection-label" role="status">
-            <span class={['connection', inbox.connection]} />
-            {{ online: t('connected'), offline: t('reconnecting'), connecting: t('connecting') }[inbox.connection]}
+            {inbox.activeWorkspaceId && (
+              <>
+                <span class={['connection', inbox.connection]} />
+                {{ online: t('connected'), offline: t('reconnecting'), connecting: t('connecting') }[inbox.connection]}
+              </>
+            )}
           </div>
           <AppearanceSettings />
           {auth.required && (
