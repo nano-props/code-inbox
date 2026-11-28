@@ -8,11 +8,16 @@ export const ChatTranscript = defineComponent({
   setup() {
     const inbox = useInbox()
     const transcript = ref<HTMLElement>()
+    const messageList = ref<HTMLElement>()
+    let following = true
 
     async function scrollDown() {
       await nextTick()
       const view = transcript.value
-      if (view) view.scrollTop = view.scrollHeight
+      if (view) {
+        following = true
+        view.scrollTop = view.scrollHeight
+      }
     }
 
     watch(
@@ -27,14 +32,19 @@ export const ChatTranscript = defineComponent({
         if (text) void scrollDown()
       },
     )
-    watch(
-      () => inbox.messages,
-      () => {
-        const view = transcript.value
-        if (!inbox.loadingOlder && view && view.scrollHeight - view.scrollTop - view.clientHeight < 100)
-          void scrollDown()
-      },
-    )
+    watch(messageList, (element, _, onCleanup) => {
+      if (!element) return
+      const observer = new ResizeObserver(() => {
+        if (following && !inbox.loadingOlder) void scrollDown()
+      })
+      observer.observe(element)
+      onCleanup(() => observer.disconnect())
+    })
+
+    function onScroll() {
+      const view = transcript.value
+      if (view) following = view.scrollHeight - view.scrollTop - view.clientHeight < 100
+    }
 
     async function loadEarlier() {
       const view = transcript.value
@@ -47,7 +57,7 @@ export const ChatTranscript = defineComponent({
     }
 
     return () => (
-      <div class="transcript" ref={transcript}>
+      <div class="transcript" ref={transcript} onScroll={onScroll}>
         {inbox.loading ? (
           <p class="loading" role="status">
             {t('loadingConversation')}
@@ -68,7 +78,7 @@ export const ChatTranscript = defineComponent({
                 <p>{t('startConversationDescription')}</p>
               </div>
             )}
-            <div class="messages" aria-label={t('messages')}>
+            <div class="messages" ref={messageList} aria-label={t('messages')}>
               {inbox.messages.map((message) => (
                 <article
                   class={['message', message.role]}
@@ -81,7 +91,7 @@ export const ChatTranscript = defineComponent({
                     </span>
                   )}
                   <div class="bubble">
-                    <MessageBody text={message.text} />
+                    <MessageBody message={message} />
                   </div>
                 </article>
               ))}

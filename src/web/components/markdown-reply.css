@@ -1,0 +1,24 @@
+.markdown-reply {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.markdown-reply .markstream-vue {
+  --ms-background: var(--goblin-surface-canvas);
+  --ms-foreground: var(--goblin-text-primary);
+  --ms-muted: var(--goblin-surface-muted);
+  --ms-muted-foreground: var(--goblin-text-secondary);
+  --ms-border: var(--goblin-border-default);
+  margin: 0;
+}
+
+.markdown-reply a {
+  color: var(--goblin-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.markdown-reply pre {
+  overflow-x: auto;
+}

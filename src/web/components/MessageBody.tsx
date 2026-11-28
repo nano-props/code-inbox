@@ -1,24 +1,23 @@
-export function MessageBody({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(```[^\n]*\n[\s\S]*?(?:```|$))/g).map((part, index) => {
-        if (!part.startsWith('```')) return <span key={index}>{part}</span>
-        const newline = part.indexOf('\n')
-        const language = part.slice(3, newline)
-        return (
-          <div class="code-block" key={index}>
-            {language && <span>{language}</span>}
-            <pre>
-              <code>
-                {part
-                  .slice(newline + 1)
-                  .replace(/```$/, '')
-                  .trimEnd()}
-              </code>
-            </pre>
-          </div>
-        )
-      })}
-    </>
-  )
+import { defineAsyncComponent, defineComponent } from 'vue'
+import type { Message } from '../../shared/chat.ts'
+
+const PlainMessage = defineComponent({
+  inheritAttrs: false,
+  props: { text: { type: String, required: true } },
+  setup: (props) => () => <span>{props.text}</span>,
+})
+
+const MarkdownReply = defineAsyncComponent({
+  loader: () =>
+    import('./MarkdownReply.tsx').then(
+      (module) => module.default,
+      () => PlainMessage,
+    ),
+  loadingComponent: PlainMessage,
+  delay: 0,
+})
+
+export function MessageBody({ message }: { message: Message }) {
+  if (message.role === 'user') return <PlainMessage text={message.text} />
+  return <MarkdownReply text={message.text} final={!message.streaming} />
 }

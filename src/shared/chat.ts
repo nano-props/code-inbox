@@ -10,6 +10,7 @@ export interface Message {
   id: string
   role: 'user' | 'assistant'
   text: string
+  streaming?: boolean
 }
 
 export interface Turn {

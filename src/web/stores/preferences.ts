@@ -39,6 +39,7 @@ export const usePreferences = defineStore('preferences', () => {
   const systemDark = matchMedia('(prefers-color-scheme: dark)')
   const mode = ref(modes.find((item) => item.id === preference(appearanceKey))?.id ?? 'auto')
   const palette = ref(palettes.find((item) => item.id === preference(paletteKey))?.id ?? 'macos')
+  const resolvedTheme = ref<'light' | 'dark'>('light')
   const sidebarCollapsed = ref(preference(sidebarKey) === 'collapsed')
   const savedLanguage = preference(languageKey)
   const language = ref<Locale | 'auto'>(isLocale(savedLanguage) ? savedLanguage : 'auto')
@@ -64,7 +65,8 @@ export const usePreferences = defineStore('preferences', () => {
 
   function applyTheme() {
     const root = document.documentElement
-    root.dataset.theme = mode.value === 'auto' ? (systemDark.matches ? 'dark' : 'light') : mode.value
+    resolvedTheme.value = mode.value === 'auto' ? (systemDark.matches ? 'dark' : 'light') : mode.value
+    root.dataset.theme = resolvedTheme.value
     root.dataset.colorTheme = palette.value
   }
 
@@ -88,5 +90,5 @@ export const usePreferences = defineStore('preferences', () => {
   })
   watch(sidebarCollapsed, (collapsed) => remember(sidebarKey, collapsed ? 'collapsed' : 'expanded'))
 
-  return { mode, palette, language, sidebarCollapsed, setMode, setPalette, setLanguage }
+  return { mode, palette, language, resolvedTheme, sidebarCollapsed, setMode, setPalette, setLanguage }
 })

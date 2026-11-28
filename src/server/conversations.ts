@@ -71,7 +71,9 @@ export function conversations(codex: Codex) {
     const turn = state.turn
     if (!turn || turn.id !== turnId || turn.status !== 'inProgress') return
     const previous = turn.messages.find((entry) => entry.id === message.id)
-    const entry = append && previous ? { ...message, text: previous.text + message.text } : message
+    const entry = append
+      ? { ...message, text: (previous?.text ?? '') + message.text, streaming: true }
+      : message
     const messages = previous
       ? turn.messages.map((current) => current.id === entry.id ? entry : current)
       : [...turn.messages, entry]
@@ -123,7 +125,15 @@ export function conversations(codex: Codex) {
         const messages = new Map(state.turn?.id === turn.id ? state.turn.messages.map((message) => [message.id, message]) : [])
         for (const message of turn.messages) messages.set(message.id, message)
         for (const approval of state.approvals) approvals.delete(approval.id)
-        update(threadId, { turn: { ...turn, messages: [...messages.values()] }, approvals: [] })
+        update(threadId, {
+          turn: {
+            ...turn,
+            messages: Array.from(messages.values(), (message) =>
+              message.streaming ? { ...message, streaming: false } : message,
+            ),
+          },
+          approvals: [],
+        })
         break
       }
       case 'item/completed': {
