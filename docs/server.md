@@ -1,0 +1,45 @@
+# Running the server
+
+## Runtime
+
+The build creates `dist/codex-inbox` (`dist/codex-inbox.exe` on Windows) for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to the server and run it directly. Bun and the repository files are only needed to build it.
+
+The server launches one Codex App Server through Execa and exchanges JSON-RPC messages over stdio. The Vue frontend receives streaming replies and approval requests over server-sent events. Stopping the server with Ctrl+C or SIGTERM stops its App Server child.
+
+To serve a frontend build with the source server, run `bun run build:web` and then `bun run start`.
+`bun run dev` starts Vite and Hono. Set `INBOX_WORKSPACE` before running it to choose an initial workspace.
+
+## Configuration
+
+| Setting | Default |
+| --- | --- |
+| `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
+| `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores `workspaces.json` and uploaded message attachments. |
+| `INBOX_ATTACHMENT_STORAGE_MIB` | `1024`. Total attachment quota per server data directory, in MiB. |
+| `INBOX_PORT` | `4310` |
+| `INBOX_HOST` | `127.0.0.1` |
+| `INBOX_CODEX_BIN` | `codex` from PATH |
+| `INBOX_PASSWORD` | A random password generated at every startup when unset or empty. |
+
+## Authentication and HTTPS
+
+Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
+generates a new random password and prints it in the startup log. Set
+`INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.
+The browser stores a signed HttpOnly cookie for up to 24 hours. The server verifies the cookie
+using the current password on every request. The cookie remains valid across restarts when
+`INBOX_PASSWORD` stays the same. Signing out clears the cookie in that browser. A copy of the
+cookie remains valid until it expires or the server password changes.
+API clients can send `Authorization: Bearer <password>`. Basic authentication remains
+compatible with existing clients and only checks the password.
+
+For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
+and preserve streaming responses for `/api/events`. An instance grants signed-in users
+access to the same backend Codex account and workspace picker.
+
+## Attachment storage
+
+The quota includes existing and in-flight attachments, with a 4 KiB minimum per file and per batch
+directory. When it fills up, text messages still work. To reclaim space, stop the server and remove
+unneeded `batch-*` directories under `INBOX_DATA_DIR/uploads` before restarting. Threads that
+refer to those files will lose access to their stored copies. Use one server instance per data directory.
