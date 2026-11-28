@@ -7,7 +7,7 @@ export interface AuthStatus {
   signedIn: boolean
 }
 
-export const unauthorizedEvent = 'codex-inbox:unauthorized'
+export const unauthorizedEvent = 'code-inbox:unauthorized'
 
 export interface History {
   thread: Thread

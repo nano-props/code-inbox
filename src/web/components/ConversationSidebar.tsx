@@ -74,7 +74,7 @@ export const ConversationSidebar = defineComponent({
       <aside id="conversation-sidebar" class="sidebar" aria-label={t('conversations')}>
         <div class="sidebar-heading">
           <img class="brand-icon" src={inboxIcon} alt="" />
-          <span class="brand">Codex Inbox</span>
+          <span class="brand">Code Inbox</span>
         </div>
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />

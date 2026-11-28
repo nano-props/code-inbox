@@ -2,9 +2,11 @@
 
 ## Runtime
 
-The build creates `dist/codex-inbox` (`dist/codex-inbox.exe` on Windows) for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to the server and run it directly. Bun and the repository files are only needed to build it.
+The build creates `dist/code-inbox` (`dist/code-inbox.exe` on Windows) for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to the server and run it directly. Bun and the repository files are only needed to build it.
 
 The server launches one Codex App Server through Execa and exchanges JSON-RPC messages over stdio. The Vue frontend receives streaming replies and approval requests over server-sent events. Stopping the server with Ctrl+C or SIGTERM stops its App Server child.
+
+Conversation history requires App Server support for `thread/turns/list`.
 
 To serve a frontend build with the source server, run `bun run build:web` and then `bun run start`.
 `bun run dev` starts Vite and Hono. Set `INBOX_WORKSPACE` before running it to choose an initial workspace.
@@ -14,7 +16,7 @@ To serve a frontend build with the source server, run `bun run build:web` and th
 | Setting | Default |
 | --- | --- |
 | `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
-| `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores `workspaces.json` and uploaded message attachments. |
+| `INBOX_DATA_DIR` | `~/.code-inbox`. Stores `workspaces.json` and uploaded message attachments. |
 | `INBOX_ATTACHMENT_STORAGE_MIB` | `1024`. Total attachment quota per server data directory, in MiB. |
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
@@ -23,15 +25,14 @@ To serve a frontend build with the source server, run `bun run build:web` and th
 
 ## Authentication and HTTPS
 
-Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
+Sign in through the Code Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
 generates a new random password and prints it in the startup log. Set
 `INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.
 The browser stores a signed HttpOnly cookie for up to 24 hours. The server verifies the cookie
 using the current password on every request. The cookie remains valid across restarts when
 `INBOX_PASSWORD` stays the same. Signing out clears the cookie in that browser. A copy of the
 cookie remains valid until it expires or the server password changes.
-API clients can send `Authorization: Bearer <password>`. Basic authentication remains
-compatible with existing clients and only checks the password.
+API clients can send `Authorization: Bearer <password>`.
 
 For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
 and preserve streaming responses for `/api/events`. An instance grants signed-in users

@@ -13,7 +13,7 @@ function renderMessage(message: Message) {
     <article
       class={['message', message.role]}
       key={message.id}
-      aria-label={message.role === 'user' ? t('you') : 'Codex'}
+      aria-label={t(message.role === 'user' ? 'you' : 'assistant')}
     >
       <div class="bubble">
         {!!message.attachments?.length && <AttachmentChips names={message.attachments} />}

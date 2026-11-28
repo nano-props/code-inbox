@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from
 import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 
-const cookieName = 'codex-inbox-session'
+const cookieName = 'code-inbox-session'
 const lifetimeSeconds = 24 * 60 * 60
 const tokenPattern = /^(v1\.(\d{1,12})\.[A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/
 
@@ -10,7 +10,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest()
 
 export function inboxAuth(password: string) {
   const expectedPassword = digest(password)
-  const signingKey = scryptSync(password, 'codex-inbox/auth-cookie/v1', 32)
+  const signingKey = scryptSync(password, 'code-inbox/auth-cookie/v1', 32)
 
   function signature(payload: string) {
     return createHmac('sha256', signingKey).update(payload).digest('base64url')
@@ -33,12 +33,7 @@ export function inboxAuth(password: string) {
     if (token && verifyCookie(token)) return true
     const authorization = c.req.header('Authorization') || ''
     const bearer = /^Bearer (\S+)$/i.exec(authorization)
-    if (bearer) return verify(bearer[1])
-    const basic = /^Basic (\S+)$/i.exec(authorization)
-    if (!basic) return false
-    const decoded = Buffer.from(basic[1], 'base64').toString('utf8')
-    const separator = decoded.indexOf(':')
-    return separator >= 0 && verify(decoded.slice(separator + 1))
+    return bearer !== null && verify(bearer[1])
   }
 
   function cookieOptions(c: Context) {

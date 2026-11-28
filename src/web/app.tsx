@@ -6,7 +6,7 @@ import { useAuth } from './stores/auth.ts'
 import { usePreferences } from './stores/preferences.ts'
 
 export const App = defineComponent({
-  name: 'CodexInbox',
+  name: 'CodeInbox',
   setup() {
     usePreferences()
     const auth = useAuth()

@@ -49,7 +49,7 @@ export const ModelPicker = defineComponent({
     const label = computed(() => {
       const model = plannedModel.value
       if (model) return plannedOption.value?.displayName || model
-      return t(isNew.value ? 'codexDefaultModel' : 'modelUnknown')
+      return t(isNew.value ? 'defaultModel' : 'modelUnknown')
     })
     const effort = computed(() => plannedEffort.value ? effortLabel(plannedEffort.value) : '')
     const pickerLabel = computed(() => effort.value
@@ -130,7 +130,7 @@ export const ModelPicker = defineComponent({
                     {isNew.value && (
                       <DropdownMenuRadioItem class="select-item" value={defaultOption} onSelect={(event) => event.preventDefault()}>
                         <DropdownMenuItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenuItemIndicator>
-                        {t('codexDefaultModel')}
+                        {t('defaultModel')}
                       </DropdownMenuRadioItem>
                     )}
                     {catalog.value.models.map(({ model, displayName }) => (

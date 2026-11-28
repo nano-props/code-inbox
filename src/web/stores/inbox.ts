@@ -11,7 +11,7 @@ import type { HistoryWindow } from './history.ts'
 import { preference, remember } from './preferences.ts'
 
 export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
-const workspaceKey = 'codex-inbox.workspace'
+const workspaceKey = 'code-inbox.workspace'
 const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
 
 interface Draft {
@@ -174,32 +174,27 @@ export const useInbox = defineStore('inbox', () => {
   function applyRoute(route: RouteLocationNormalizedLoaded) {
     if (!currentCatalog) return
     const { defaultId } = currentCatalog
-    const legacy = route.name === 'home' ? new URLSearchParams(route.hash.slice(1)) : null
-    const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : legacy?.get('workspace')
-    const thread = typeof route.params.threadId === 'string' ? route.params.threadId : legacy?.get('thread') || null
-    const saved = preference(workspaceKey)
-    const workspace = workspaces.value.find(
-      (entry) => entry.id === (requested || (thread ? defaultId : saved)),
-    )
+    const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : preference(workspaceKey)
+    const thread = typeof route.params.threadId === 'string' ? route.params.threadId : null
+    const workspace = workspaces.value.find((entry) => entry.id === requested)
     const workspaceId = workspace?.id ?? defaultId
     if (!workspaceId) {
       showArchived.value = false
       if (activeWorkspaceId.value) activateWorkspace('', null)
-      if (route.name !== 'home' || route.hash || route.query.archived) goTo('', null, true)
+      if (route.name !== 'home' || route.query.archived) goTo('', null, true)
       return
     }
     const archived = route.query.archived === '1'
-    const selectedThread = !requested || workspace ? thread : null
     if (route.name === 'home' || !workspace) {
-      goTo(workspaceId, selectedThread, true, archived)
+      goTo(workspaceId, null, true, archived)
       return
     }
     const archiveViewChanged = archived !== showArchived.value
     showArchived.value = archived
-    if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, selectedThread)
+    if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, thread)
     else {
       if (archiveViewChanged) resetList()
-      if (archiveViewChanged || selectedThread !== selectedId.value) void openThread(selectedThread)
+      if (archiveViewChanged || thread !== selectedId.value) void openThread(thread)
     }
   }
 

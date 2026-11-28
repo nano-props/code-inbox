@@ -24,7 +24,7 @@ const port = Number(process.env.INBOX_PORT || '4310')
 const configuredPassword = process.env.INBOX_PASSWORD
 const password = configuredPassword || randomBytes(24).toString('base64url')
 const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
-const dataDir = resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.codex-inbox'))
+const dataDir = resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.code-inbox'))
 const attachmentStorageMiB = Number(process.env.INBOX_ATTACHMENT_STORAGE_MIB ?? '1024')
 const attachmentStorageBytes = attachmentStorageMiB * 1024 * 1024
 const attachmentRoute = '/api/messages/with-attachments'
@@ -149,7 +149,6 @@ if (!shutdown.signal.aborted) {
     return c.json({ error: error.message }, 502)
   })
 
-  app.get('/api/workspace', (c) => c.json({ workspace: requestWorkspace(c).path }))
   app.get('/api/workspaces', (c) => c.json(registry.catalog()))
   app.post('/api/workspaces', async (c) => {
     const body = await c.req.json().catch(() => null)
@@ -311,7 +310,7 @@ if (!shutdown.signal.aborted) {
   })
 
   server = serve({ hostname: host, port, fetch: app.fetch }, () => {
-    console.log(`codex-inbox listening on http://${host}:${port} · ${workspace}`)
+    console.log(`code-inbox listening on http://${host}:${port} · ${workspace}`)
     if (!configuredPassword) console.log(`Generated login password: ${password}`)
   })
   server.once('error', (error) => {

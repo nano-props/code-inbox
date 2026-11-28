@@ -3,8 +3,8 @@ import { basename, dirname, extname, join } from 'node:path'
 import { attachmentName, maxAttachmentCount } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
 
-const attachmentMarker = '\n\nFiles attached by the user (Codex Inbox v1):\n'
-const attachmentPlaceholder = 'codex-inbox:attachments:v1'
+const attachmentMarker = '\n\nFiles attached by the user (Code Inbox v1):\n'
+const attachmentPlaceholder = 'code-inbox:attachments:v1'
 const batchName = /^batch-[a-z\d]+$/i
 const batchOverhead = 4096
 const fileCost = (size: number) => Math.max(4096, size)
@@ -111,16 +111,15 @@ function isInboxFile(path: string, uploadDir: string) {
     && /^\d+(?:\.[a-z\d]+)?$/i.test(basename(path))
 }
 
-export function readAttachmentText(text: string, elements: TextElement[] | undefined, uploadDir: string) {
+export function readAttachmentText(text: string, elements: TextElement[] | undefined) {
   const offset = text.lastIndexOf(attachmentMarker)
   if (offset < 0) return { text }
-  const files = parseAttachments(text.slice(offset + attachmentMarker.length))
-  if (!files) return { text }
+  const body = text.slice(0, offset)
   const marked = elements?.some(({ placeholder, byteRange }) => placeholder === attachmentPlaceholder
-    && byteRange.start === Buffer.byteLength(text.slice(0, offset)) && byteRange.end === Buffer.byteLength(text))
-  // Early Inbox uploads did not include a protocol span. Their paths still identify the owned batch.
-  const fromInbox = marked || files.every(({ path }) => isInboxFile(path, uploadDir))
-  return fromInbox ? { text: text.slice(0, offset), attachments: files.map(({ name }) => attachmentName(name)) } : { text }
+    && byteRange.start === Buffer.byteLength(body) && byteRange.end === Buffer.byteLength(text))
+  if (!marked) return { text }
+  const files = parseAttachments(text.slice(offset + attachmentMarker.length))
+  return files ? { text: body, attachments: files.map(({ name }) => attachmentName(name)) } : { text }
 }
 
 export function messagePreview(preview: string, uploadDir: string) {

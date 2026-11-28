@@ -23,7 +23,7 @@ export const LoginScreen = defineComponent({
           <section class="login-panel" aria-labelledby="login-title">
             <div class="login-heading">
               <img class="brand-icon" src={inboxIcon} alt="" />
-              <h1 id="login-title">Codex Inbox</h1>
+              <h1 id="login-title">Code Inbox</h1>
             </div>
             {auth.phase === 'loading' && (
               <p class="login-status" role="status">

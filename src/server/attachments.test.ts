@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openAttachmentStore, readAttachmentText } from './attachments.ts'
+import { messagePreview, openAttachmentStore, readAttachmentText } from './attachments.ts'
 
 let temporary: string | undefined
 
@@ -21,9 +21,14 @@ test('reservations share the quota and retained files count after restart', asyn
   const prepared = await first
   const input = prepared.input[0]
   if (input.type !== 'text') throw new Error('Expected a text input')
-  expect(readAttachmentText(input.text, input.text_elements, directory)).toEqual({
+  expect(input.text_elements[0].placeholder).toBe('code-inbox:attachments:v1')
+  expect(readAttachmentText(input.text, input.text_elements)).toEqual({
     text: '附件 example', attachments: ['说明.txt'],
   })
+  expect(readAttachmentText(input.text, undefined)).toEqual({ text: input.text })
+  expect(messagePreview(input.text, directory)).toBe('附件 example')
+  expect(messagePreview(input.text.slice(0, -2), directory)).toBe('附件 example')
+  expect(messagePreview(input.text.slice('附件 example'.length).trimStart(), directory)).toBe('说明.txt')
 
   const reopened = await openAttachmentStore(directory, capacity)
   await expect(reopened.prepare('', files)).rejects.toMatchObject({ code: 'attachmentStorageFull' })

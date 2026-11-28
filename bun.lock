@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "codex-inbox",
+      "name": "code-inbox",
       "dependencies": {
         "@hono/node-server": "2.1.11",
         "@lucide/vue": "1.81.0",

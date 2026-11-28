@@ -14,10 +14,10 @@ export const modes = [
   { id: 'dark', label: 'dark' },
 ] as const
 
-const appearanceKey = 'codex-inbox.appearance'
-const paletteKey = 'codex-inbox.palette'
-const sidebarKey = 'codex-inbox.sidebar'
-const languageKey = 'codex-inbox.language'
+const appearanceKey = 'code-inbox.appearance'
+const paletteKey = 'code-inbox.palette'
+const sidebarKey = 'code-inbox.sidebar'
+const languageKey = 'code-inbox.language'
 
 export function preference(key: string) {
   try {

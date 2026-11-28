@@ -36,13 +36,13 @@ interface ThreadSettings {
   reasoningEffort?: string | null
 }
 
-function chatMessage(item: CodexItem, uploadDir: string): Message | undefined {
+function chatMessage(item: CodexItem): Message | undefined {
   if (item.type === 'agentMessage') {
     return { id: item.id, role: 'assistant', text: item.text ?? '' }
   }
   if (item.type === 'userMessage') {
     const parts = (item.content ?? []).filter((part) => part.type === 'text').map((part) =>
-      readAttachmentText(part.text ?? '', part.text_elements, uploadDir),
+      readAttachmentText(part.text ?? '', part.text_elements),
     )
     const attachments = parts.flatMap((part) => part.attachments ?? [])
     return {
@@ -62,12 +62,12 @@ function threadSummary({ id, name, preview, cwd, updatedAt, model, modelProvider
   }
 }
 
-function chatTurn(turn: CodexTurn, uploadDir: string): Turn {
+function chatTurn(turn: CodexTurn): Turn {
   return {
     id: turn.id,
     status: turn.status,
     startedAt: turn.startedAt == null ? undefined : turn.startedAt * 1000,
-    messages: turn.items.flatMap((item) => chatMessage(item, uploadDir) ?? []),
+    messages: turn.items.flatMap((item) => chatMessage(item) ?? []),
     activity: activityFromItems(turn.items, turn.status === 'inProgress' ? 'inProgress' : 'completed'),
     error: turn.error?.message,
   }
@@ -190,7 +190,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         approvals.set(key, { id, threadId, itemId: event.itemId })
         update(threadId, { ...state, approvals: [...state.approvals, approval] })
       } else {
-        codex.reply({ id, error: { code: -32601, message: 'This request is unavailable in codex-inbox' } })
+        codex.reply({ id, error: { code: -32601, message: 'This request is unavailable in code-inbox' } })
       }
       return
     }
@@ -210,13 +210,13 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     if (!managed.has(threadId)) return
     switch (method) {
       case 'turn/started':
-        update(threadId, { ...live(threadId), turn: chatTurn(event.turn, uploadDir) })
+        update(threadId, { ...live(threadId), turn: chatTurn(event.turn) })
         break
       case 'turn/completed': {
         freshThreads.delete(threadId)
         fileChanges.delete(threadId)
         const state = live(threadId)
-        const turn = chatTurn(event.turn, uploadDir)
+        const turn = chatTurn(event.turn)
         const previous = state.turn?.id === turn.id ? state.turn : undefined
         const messages = new Map(previous?.messages.map((message) => [message.id, message]))
         for (const message of turn.messages) messages.set(message.id, message)
@@ -238,7 +238,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         if (event.turnId) updateItemActivity(threadId, event.turnId, event.item, false)
         break
       case 'item/completed': {
-        const message = chatMessage(event.item, uploadDir)
+        const message = chatMessage(event.item)
         if (message && event.turnId) updateMessage(threadId, event.turnId, message)
         if (event.turnId) updateItemActivity(threadId, event.turnId, event.item, true)
         fileChanges.get(threadId)?.delete(event.item.id)
@@ -342,7 +342,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       if (existingThread && model) thread.model = model
       if (effort) thread.reasoningEffort = effort
       const state = live(thread.id)
-      if (state.turn?.id !== turn.id) update(thread.id, { ...state, turn: chatTurn(turn, uploadDir) })
+      if (state.turn?.id !== turn.id) update(thread.id, { ...state, turn: chatTurn(turn) })
       return { thread, live: live(thread.id) }
     } catch (error) {
       // A timeout or transport failure may occur after Codex accepted the turn.
@@ -405,17 +405,9 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       const thread = await read(workspace, threadId)
       const historyPage = codex.request<Page<CodexTurn>>('thread/turns/list', {
         threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
-      }).catch(async (error: unknown) => {
-        if (cursor || !(error instanceof Error) || !error.message.includes('list_turns is not supported')) {
-          throw error
-        }
-        const stored = await codex.request<{ thread: { turns: CodexTurn[] } }>('thread/read', {
-          threadId, includeTurns: true,
-        })
-        return { data: stored.thread.turns.toReversed(), nextCursor: null }
       })
       const [page, archived] = await Promise.all([historyPage, isArchived(workspace, threadId)])
-      return { thread, turns: page.data.map((turn) => chatTurn(turn, uploadDir)), nextCursor: page.nextCursor, live: live(threadId), archived }
+      return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId), archived }
     },
     send,
     async interrupt(workspace: string, threadId: string) {

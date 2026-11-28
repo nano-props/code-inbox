@@ -104,7 +104,7 @@ export const ChatComposer = defineComponent({
                 enterkeyhint="send"
                 maxlength={32000}
                 readonly={inbox.draftSending}
-                aria-label={t('messageCodex')}
+                aria-label={t('messageText')}
                 placeholder={t('messagePlaceholder')}
                 value={inbox.draft}
                 onInput={(event) => (inbox.draft = (event.target as HTMLTextAreaElement).value)}

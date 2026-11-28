@@ -7,7 +7,7 @@ import { ScrollArea } from './ScrollArea.tsx'
 import 'markstream-vue/index.css'
 import './markdown-reply.css'
 
-const scope = 'codex-inbox-reply'
+const scope = 'code-inbox-reply'
 
 interface LinkLabelNode {
   type: string

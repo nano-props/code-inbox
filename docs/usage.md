@@ -1,4 +1,4 @@
-# Using Codex Inbox
+# Using Code Inbox
 
 ## Workspaces and language
 
@@ -12,7 +12,7 @@ Open or refresh a conversation link directly to return to that conversation afte
 The interface follows the browser language by default. Choose English, 简体中文, 日本語,
 or 한국어 under **Settings → Language**. The preference is saved in the browser.
 
-Use the workspace row menu to close a workspace. Codex Inbox remembers which workspaces are open,
+Use the workspace row menu to close a workspace. Code Inbox remembers which workspaces are open,
 even when the list is empty. Closing a workspace leaves its directory and Codex conversations intact.
 The same menu can move a workspace to the top or bottom of the list. The server saves that order.
 

@@ -7,7 +7,7 @@ process.chdir(root)
 const webIndex = await stat('dist/web/index.html').catch(() => null)
 if (!webIndex?.isFile()) throw new Error('Build the frontend first with bun run build:web')
 
-const executable = process.platform === 'win32' ? 'dist/codex-inbox.exe' : 'dist/codex-inbox'
+const executable = process.platform === 'win32' ? 'dist/code-inbox.exe' : 'dist/code-inbox'
 const result = await Bun.build({
   entrypoints: ['src/server/main.ts'],
   target: 'bun',
@@ -20,5 +20,5 @@ const result = await Bun.build({
   },
 })
 
-if (!result.success) throw new AggregateError(result.logs, 'codex-inbox executable build failed')
+if (!result.success) throw new AggregateError(result.logs, 'code-inbox executable build failed')
 console.log(`Built ${executable} with embedded frontend assets`)

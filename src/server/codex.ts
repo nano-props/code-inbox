@@ -91,7 +91,7 @@ export function startCodex(cwd: string) {
 
   async function initialize() {
     await request('initialize', {
-      clientInfo: { name: 'codex_inbox', title: 'codex-inbox', version: '0.1.0' },
+      clientInfo: { name: 'code_inbox', title: 'code-inbox', version: '0.1.0' },
     })
     write({ method: 'initialized' })
   }
