@@ -1,0 +1,15 @@
+import { resolve } from 'node:path'
+import { defineConfig } from 'vite'
+import vueJsx from '@vitejs/plugin-vue-jsx'
+import tailwind from '@tailwindcss/vite'
+
+export default defineConfig({
+  root: resolve(import.meta.dirname, 'src/web'),
+  plugins: [vueJsx(), tailwind()],
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    proxy: { '/api': `http://127.0.0.1:${process.env.INBOX_PORT || 4310}` },
+  },
+  build: { outDir: resolve(import.meta.dirname, 'dist/web'), emptyOutDir: true },
+})

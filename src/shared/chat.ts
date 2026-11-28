@@ -1,0 +1,38 @@
+export interface Thread {
+  id: string
+  name?: string | null
+  preview: string
+  cwd: string
+  updatedAt: number
+}
+
+export interface Message {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export interface Turn {
+  id: string
+  status: 'inProgress' | 'completed' | 'interrupted' | 'failed'
+  messages: Message[]
+  error?: string
+}
+
+export interface Approval {
+  id: string
+  title: string
+  reason?: string
+  command?: string
+}
+
+export interface LiveThread {
+  revision: number
+  turn?: Turn
+  approvals: Approval[]
+}
+
+export interface Page<T> {
+  data: T[]
+  nextCursor: string | null
+}
