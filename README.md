@@ -54,7 +54,10 @@ then `bun run start`.
 Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
 generates a new random password and prints it in the startup log. Set
 `INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.
-The session uses an HttpOnly cookie and expires after 24 hours or a server restart.
+The browser stores a signed HttpOnly cookie for up to 24 hours. The server verifies the cookie
+using the current password on every request. The cookie remains valid across restarts when
+`INBOX_PASSWORD` stays the same. Signing out clears the cookie in that browser. A copy of the
+cookie remains valid until it expires or the server password changes.
 API clients can send `Authorization: Bearer <password>`. Basic authentication remains
 compatible with existing clients and only checks the password.
 

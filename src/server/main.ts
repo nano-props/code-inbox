@@ -107,7 +107,7 @@ if (!shutdown.signal.aborted) {
     return c.json({ required: true, signedIn: true })
   })
   app.post('/api/auth/logout', (c) => {
-    auth.revoke(c)
+    auth.clearCookie(c)
     return c.json({ required: true, signedIn: false })
   })
   app.use('/api/*', async (c, next) => {
