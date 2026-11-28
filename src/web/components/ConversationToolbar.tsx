@@ -1,0 +1,99 @@
+import { defineComponent, nextTick, ref, watch } from 'vue'
+import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, X } from '@lucide/vue'
+import { useInbox } from '../stores/inbox.ts'
+import { usePreferences } from '../stores/preferences.ts'
+
+export const ConversationToolbar = defineComponent({
+  emits: ['back'],
+  setup(_, { emit }) {
+    const inbox = useInbox()
+    const preferences = usePreferences()
+    const editing = ref(false)
+    const name = ref('')
+    const titleInput = ref<HTMLInputElement>()
+    const renameButton = ref<HTMLButtonElement>()
+
+    watch(
+      () => inbox.navigation,
+      () => (editing.value = false),
+    )
+
+    function finishRename() {
+      editing.value = false
+      void nextTick(() => renameButton.value?.focus())
+    }
+
+    function beginRename() {
+      name.value = inbox.threadTitle
+      editing.value = true
+      void nextTick(() => titleInput.value?.select())
+    }
+
+    async function rename(event: Event) {
+      event.preventDefault()
+      const version = inbox.navigation
+      if ((await inbox.rename(name.value.trim())) && version === inbox.navigation) finishRename()
+    }
+
+    return () => (
+      <header class="chat-heading">
+        <button
+          class="icon-button mobile-back"
+          title="Conversations"
+          aria-label="Back to conversations"
+          onClick={() => emit('back')}
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <button
+          class="icon-button sidebar-toggle"
+          type="button"
+          aria-controls="conversation-sidebar"
+          aria-expanded={!preferences.sidebarCollapsed}
+          aria-label={preferences.sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          title={preferences.sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          onClick={() => (preferences.sidebarCollapsed = !preferences.sidebarCollapsed)}
+        >
+          {preferences.sidebarCollapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
+        </button>
+        <span class="toolbar-divider" aria-hidden="true" />
+        {editing.value ? (
+          <form class="rename" onSubmit={rename}>
+            <input
+              ref={titleInput}
+              class="rename-input"
+              aria-label="Conversation title"
+              value={name.value}
+              maxlength={120}
+              onInput={(event) => (name.value = (event.target as HTMLInputElement).value)}
+              onKeydown={(event) => {
+                if (event.key === 'Escape' && !event.isComposing) finishRename()
+              }}
+            />
+            <button class="icon-button" type="submit" aria-label="Save title">
+              <Check size={18} />
+            </button>
+            <button class="icon-button" type="button" aria-label="Cancel rename" onClick={finishRename}>
+              <X size={18} />
+            </button>
+          </form>
+        ) : (
+          <>
+            <h1 title={inbox.threadTitle}>{inbox.threadTitle}</h1>
+            {inbox.selectedId && inbox.selected && (
+              <button
+                class="icon-button"
+                ref={renameButton}
+                title="Rename conversation"
+                aria-label="Rename conversation"
+                onClick={beginRename}
+              >
+                <Pencil size={16} />
+              </button>
+            )}
+          </>
+        )}
+      </header>
+    )
+  },
+})

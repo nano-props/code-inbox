@@ -1,0 +1,165 @@
+import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
+import { useAuth } from '../stores/auth.ts'
+import { titleFor, useInbox } from '../stores/inbox.ts'
+import { usePreferences } from '../stores/preferences.ts'
+import { AppearanceSettings } from './AppearanceSettings.tsx'
+import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
+
+function formatDate(timestamp: number) {
+  const date = new Date(timestamp * 1000)
+  return new Intl.DateTimeFormat(
+    undefined,
+    date.toDateString() === new Date().toDateString()
+      ? { hour: 'numeric', minute: '2-digit' }
+      : { month: 'short', day: 'numeric' },
+  ).format(date)
+}
+
+export const ConversationSidebar = defineComponent({
+  emits: ['reveal'],
+  setup(_, { emit }) {
+    const inbox = useInbox()
+    const auth = useAuth()
+    const preferences = usePreferences()
+    const filter = ref('')
+    const searchOpen = ref(false)
+    const searchInput = ref<HTMLInputElement>()
+    const searchButton = ref<HTMLButtonElement>()
+    const visibleThreads = computed(() => {
+      const query = filter.value.trim().toLowerCase()
+      return inbox.threads.filter((thread) => `${titleFor(thread)} ${thread.preview}`.toLowerCase().includes(query))
+    })
+    async function openSearch() {
+      if (matchMedia('(max-width: 680px)').matches) emit('reveal')
+      else preferences.sidebarCollapsed = false
+      searchOpen.value = true
+      await nextTick()
+      searchInput.value?.focus()
+    }
+
+    function closeSearch() {
+      searchOpen.value = false
+      filter.value = ''
+      void nextTick(() => searchButton.value?.focus())
+    }
+
+    function keyboardShortcut(event: KeyboardEvent) {
+      if (
+        event.isComposing ||
+        document.querySelector('[role=dialog][data-state=open]') ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== 'k'
+      )
+        return
+      event.preventDefault()
+      void openSearch()
+    }
+
+    onMounted(() => window.addEventListener('keydown', keyboardShortcut))
+    onUnmounted(() => window.removeEventListener('keydown', keyboardShortcut))
+
+    return () => (
+      <aside id="conversation-sidebar" class="sidebar" aria-label="Conversations">
+        <div class="sidebar-heading">
+          <span class="brand-icon">
+            <Inbox size={17} />
+          </span>
+          <span class="brand">Codex Inbox</span>
+        </div>
+        <div class="sidebar-scroll">
+          <WorkspaceNavigation />
+          <div class="sidebar-tools">
+            <button class="new-button" onClick={() => inbox.navigate(null)}>
+              <Plus size={16} /> New conversation
+            </button>
+            <div class="navigator-heading">
+              <h2>Conversations</h2>
+              <button
+                ref={searchButton}
+                class="icon-button"
+                type="button"
+                aria-label="Filter conversations"
+                title="Filter conversations (Ctrl/⌘+K)"
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-expanded={searchOpen.value}
+                aria-controls="conversation-filter"
+                onClick={() => (searchOpen.value ? closeSearch() : void openSearch())}
+              >
+                <Search size={15} />
+              </button>
+            </div>
+            <label id="conversation-filter" class="search" v-show={searchOpen.value}>
+              <Search size={15} />
+              <input
+                ref={searchInput}
+                aria-label="Filter loaded conversations"
+                placeholder="Filter conversations"
+                value={filter.value}
+                onInput={(event) => (filter.value = (event.target as HTMLInputElement).value)}
+                onKeydown={(event) => {
+                  if (event.key === 'Escape' && !event.isComposing) closeSearch()
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    document.querySelector<HTMLButtonElement>('.thread-list .thread')?.focus()
+                  }
+                }}
+              />
+            </label>
+          </div>
+          <nav class="thread-list" aria-label="Recent conversations">
+            {visibleThreads.value.map((thread) => (
+              <button
+                class={['thread', inbox.selectedId === thread.id && 'is-selected']}
+                key={thread.id}
+                aria-current={inbox.selectedId === thread.id ? 'page' : undefined}
+                onClick={() => inbox.navigate(thread.id)}
+              >
+                <span class="thread-icon">
+                  <MessageCircle size={16} />
+                </span>
+                <span class="thread-copy">
+                  <strong>{titleFor(thread)}</strong>
+                  {thread.preview && thread.preview !== titleFor(thread) && <small>{thread.preview}</small>}
+                </span>
+                <time datetime={new Date(thread.updatedAt * 1000).toISOString()}>{formatDate(thread.updatedAt)}</time>
+              </button>
+            ))}
+            {!visibleThreads.value.length && (
+              <p class="no-threads">{filter.value ? 'No matching conversations.' : 'No conversations yet.'}</p>
+            )}
+            {inbox.threadCursor && (
+              <button class="quiet-button more-threads" onClick={() => void inbox.loadMore()}>
+                Load more <ChevronDown size={15} />
+              </button>
+            )}
+          </nav>
+        </div>
+        <div class="sidebar-bottom">
+          <div class="connection-label" role="status">
+            <span class={['connection', inbox.connection]} />
+            {{ online: 'Connected', offline: 'Reconnecting', connecting: 'Connecting' }[inbox.connection]}
+          </div>
+          <AppearanceSettings />
+          {auth.required && (
+            <button
+              class="icon-button"
+              type="button"
+              aria-label="Sign out"
+              title="Sign out"
+              disabled={auth.busy}
+              onClick={async () => {
+                await auth.signOut()
+                if (auth.phase === 'ready' && auth.error) inbox.error = auth.error
+              }}
+            >
+              <LogOut size={16} />
+            </button>
+          )}
+        </div>
+      </aside>
+    )
+  },
+})

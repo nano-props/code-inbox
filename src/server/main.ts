@@ -1,29 +1,44 @@
-import { readFile, realpath, stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, resolve } from 'node:path'
 import { Server } from 'node:http'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { basicAuth } from 'hono/basic-auth'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
+import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
+import { inboxAuth } from './auth.ts'
 import { conversations } from './conversations.ts'
+import { openWorkspaces, workspacePath } from './workspaces.ts'
 
 const host = process.env.INBOX_HOST || '127.0.0.1'
 const port = Number(process.env.INBOX_PORT || '4310')
-const password = process.env.INBOX_PASSWORD
-const localhost = new Set(['127.0.0.1', '::1', 'localhost', '[::1]'])
-const workspace = await realpath(process.env.INBOX_WORKSPACE || process.cwd())
+const configuredPassword = process.env.INBOX_PASSWORD
+const password = configuredPassword || randomBytes(24).toString('base64url')
+const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
 // Bun mounts an embedded directory under its basename in the compiled executable.
 const webRoot = resolve(import.meta.dirname, Bun.embeddedFiles.length ? 'web' : '../../dist/web')
-if (!(await stat(workspace)).isDirectory()) throw new Error('INBOX_WORKSPACE must be a directory')
-if (!localhost.has(host) && !password) throw new Error('Set INBOX_PASSWORD to listen on a network interface')
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid INBOX_PORT')
 
+const registry = await openWorkspaces(
+  resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.codex-inbox')),
+  workspace,
+  Boolean(process.env.INBOX_WORKSPACE),
+)
 const app = new Hono()
+const auth = inboxAuth(password)
 const codex = startCodex(workspace)
-const chat = conversations(codex, workspace)
+const chat = conversations(codex)
+
+function requestWorkspace(c: Context) {
+  const selected = registry.get(c.req.query('workspace'))
+  if (!selected) throw new HTTPException(404, { message: 'Workspace not found' })
+  return selected
+}
 const shutdown = new AbortController()
 let server: ReturnType<typeof serve> | undefined
 
@@ -66,50 +81,78 @@ if (!shutdown.signal.aborted) {
   })
 
   app.use('*', async (c, next) => {
-    if (!password && !localhost.has(new URL(c.req.url).hostname)) return c.text('Invalid host', 403)
     await next()
     c.header('X-Content-Type-Options', 'nosniff')
     c.header('X-Frame-Options', 'DENY')
     c.header('Referrer-Policy', 'no-referrer')
   })
-  if (password) {
-    app.use('*', basicAuth({ username: process.env.INBOX_USERNAME || 'inbox', password }))
-  }
-
   app.use('/api/*', async (c, next) => {
-    if (c.req.header('Sec-Fetch-Site') === 'cross-site') return c.json({ error: 'Cross-site request' }, 403)
+    c.header('Cache-Control', 'no-store')
+    const site = c.req.header('Sec-Fetch-Site')
+    if (site === 'cross-site' || site === 'same-site') return c.json({ error: 'Cross-site request' }, 403)
     if (c.req.method !== 'GET' && !c.req.header('Content-Type')?.startsWith('application/json')) {
       return c.json({ error: 'Expected JSON request' }, 415)
     }
     await next()
-    c.header('Cache-Control', 'no-store')
   })
   app.use('/api/*', bodyLimit({ maxSize: 150_000 }))
+  app.get('/api/auth', (c) => c.json({ required: true, signedIn: auth.authenticated(c) }))
+  app.post('/api/auth/login', async (c) => {
+    const input = await c.req.json().catch(() => null)
+    if (typeof input?.password !== 'string' || !auth.verify(input.password)) {
+      return c.json({ error: 'Incorrect password' }, 401)
+    }
+    auth.issue(c)
+    return c.json({ required: true, signedIn: true })
+  })
+  app.post('/api/auth/logout', (c) => {
+    auth.revoke(c)
+    return c.json({ required: true, signedIn: false })
+  })
+  app.use('/api/*', async (c, next) => {
+    if (!auth.authenticated(c)) return c.json({ error: 'Sign in to continue' }, 401)
+    await next()
+  })
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse()
     return c.json({ error: error.message }, 502)
   })
 
-  app.get('/api/workspace', (c) => c.json({ workspace }))
-  app.get('/api/threads', async (c) => c.json(await chat.list(c.req.query('cursor'))))
-  app.get('/api/threads/:id', async (c) => c.json(await chat.history(c.req.param('id'), c.req.query('cursor'))))
+  app.get('/api/workspace', (c) => c.json({ workspace: requestWorkspace(c).path }))
+  app.get('/api/workspaces', (c) => c.json({
+    workspaces: registry.list(), defaultId: registry.defaultWorkspace.id,
+  }))
+  app.post('/api/workspaces', async (c) => {
+    const body = await c.req.json().catch(() => null)
+    const input = typeof body?.path === 'string' ? body.path.trim() : ''
+    if (!input || (!isAbsolute(input) && !input.startsWith('~/'))) {
+      return c.json({ error: 'Enter an absolute directory path on the server' }, 400)
+    }
+    const path = await workspacePath(input).catch(() => undefined)
+    if (!path) return c.json({ error: 'The server cannot open that directory' }, 400)
+    return c.json(await registry.add(path))
+  })
+  app.get('/api/threads', async (c) => c.json(await chat.list(requestWorkspace(c).path, c.req.query('cursor'))))
+  app.get('/api/threads/:id', async (c) => {
+    return c.json(await chat.history(requestWorkspace(c).path, c.req.param('id'), c.req.query('cursor')))
+  })
   app.post('/api/messages', async (c) => {
     const body = await c.req.json().catch(() => null)
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
       return c.json({ error: 'Enter a message of up to 32,000 characters' }, 400)
     }
-    return c.json(await chat.send(body.threadId, text))
+    return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text))
   })
   app.post('/api/threads/:id/interrupt', async (c) => {
-    await chat.interrupt(c.req.param('id'))
+    await chat.interrupt(requestWorkspace(c).path, c.req.param('id'))
     return c.json({ ok: true })
   })
   app.post('/api/threads/:id/name', async (c) => {
     const body = await c.req.json().catch(() => null)
     const name = typeof body?.name === 'string' ? body.name.trim() : ''
     if (!name || name.length > 120) return c.json({ error: 'Enter a title of up to 120 characters' }, 400)
-    await chat.rename(c.req.param('id'), name)
+    await chat.rename(requestWorkspace(c).path, c.req.param('id'), name)
     return c.json({ ok: true })
   })
   app.post('/api/threads/:id/approval', async (c) => {
@@ -117,17 +160,20 @@ if (!shutdown.signal.aborted) {
     if (typeof body?.id !== 'string' || typeof body.accept !== 'boolean') {
       return c.json({ error: 'Invalid approval decision' }, 400)
     }
-    chat.decide(c.req.param('id'), body.id, body.accept)
+    chat.decide(requestWorkspace(c).path, c.req.param('id'), body.id, body.accept)
     return c.json({ ok: true })
   })
   app.get('/api/events', (c) => {
+    const { path } = requestWorkspace(c)
     const signal = AbortSignal.any([c.req.raw.signal, shutdown.signal])
     const encoder = new TextEncoder()
     const dirty = new Set<string>()
     let cleanup = () => {}
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const mark = (threadId: string) => dirty.add(threadId)
+        const mark = (threadId: string) => {
+          if (chat.workspaceFor(threadId) === path) dirty.add(threadId)
+        }
         const write = (text: string) => controller.enqueue(encoder.encode(text))
         const timer = setInterval(() => {
           if ((controller.desiredSize ?? 0) <= 0) return
@@ -137,6 +183,7 @@ if (!shutdown.signal.aborted) {
           dirty.clear()
         }, 80)
         const ping = setInterval(() => {
+          if (!auth.authenticated(c)) return abort()
           if ((controller.desiredSize ?? 0) > 0) write(': keepalive\n\n')
         }, 15_000)
         const abort = () => {
@@ -160,10 +207,12 @@ if (!shutdown.signal.aborted) {
       headers: { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' },
     })
   })
-  app.get('/', async (c) => {
-    const file = await readWebFile('index.html')
-    return file ? c.html(file.toString('utf8')) : c.text('Build the frontend with bun run build:web', 503)
-  })
+  for (const path of ['/', workspaceRoute, conversationRoute]) {
+    app.get(path, async (c) => {
+      const file = await readWebFile('index.html')
+      return file ? c.html(file.toString('utf8')) : c.text('Build the frontend with bun run build:web', 503)
+    })
+  }
   app.get('/assets/:name', async (c) => {
     const name = c.req.param('name')
     if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') return c.notFound()
@@ -179,6 +228,7 @@ if (!shutdown.signal.aborted) {
 
   server = serve({ hostname: host, port, fetch: app.fetch }, () => {
     console.log(`codex-inbox listening on http://${host}:${port} · ${workspace}`)
+    if (!configuredPassword) console.log(`Generated login password: ${password}`)
   })
   server.once('error', (error) => {
     console.error(error)

@@ -1,4 +1,11 @@
-import type { LiveThread, Page, Thread, Turn } from '../shared/chat.ts'
+import type { LiveThread, Page, Thread, Turn, Workspace } from '../shared/chat.ts'
+
+export interface AuthStatus {
+  required: boolean
+  signedIn: boolean
+}
+
+export const unauthorizedEvent = 'codex-inbox:unauthorized'
 
 export interface History {
   thread: Thread
@@ -8,12 +15,20 @@ export interface History {
 }
 
 async function request<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch('/api' + path, body === undefined ? undefined : {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  const response = await fetch(
+    '/api' + path,
+    body === undefined
+      ? undefined
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+  )
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/auth')) {
+      window.dispatchEvent(new Event(unauthorizedEvent))
+    }
     const payload = await response.json().catch(() => null)
     throw new Error(payload?.error || `Request failed (${response.status})`)
   }
@@ -21,14 +36,27 @@ async function request<T>(path: string, body?: object): Promise<T> {
 }
 
 const threadPath = (id: string) => '/threads/' + encodeURIComponent(id)
-const cursorParam = (cursor?: string) => cursor ? '?cursor=' + encodeURIComponent(cursor) : ''
+function inWorkspace(path: string, workspace: string, cursor?: string) {
+  const params = new URLSearchParams({ workspace })
+  if (cursor) params.set('cursor', cursor)
+  return path + '?' + params
+}
 
 export const api = {
-  workspace: () => request<{ workspace: string }>('/workspace'),
-  threads: (cursor?: string) => request<Page<Thread>>('/threads' + cursorParam(cursor)),
-  history: (id: string, cursor?: string) => request<History>(threadPath(id) + cursorParam(cursor)),
-  send: (text: string, threadId?: string) => request<{ thread: Thread; live: LiveThread }>('/messages', { text, threadId }),
-  interrupt: (id: string) => request(threadPath(id) + '/interrupt', {}),
-  rename: (id: string, name: string) => request(threadPath(id) + '/name', { name }),
-  decide: (threadId: string, id: string, accept: boolean) => request(threadPath(threadId) + '/approval', { id, accept }),
+  auth: () => request<AuthStatus>('/auth'),
+  login: (password: string) => request<AuthStatus>('/auth/login', { password }),
+  logout: () => request<AuthStatus>('/auth/logout', {}),
+  workspaces: () => request<{ workspaces: Workspace[]; defaultId: string }>('/workspaces'),
+  addWorkspace: (path: string) => request<Workspace>('/workspaces', { path }),
+  events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
+  threads: (workspace: string, cursor?: string) => request<Page<Thread>>(inWorkspace('/threads', workspace, cursor)),
+  history: (workspace: string, id: string, cursor?: string) =>
+    request<History>(inWorkspace(threadPath(id), workspace, cursor)),
+  send: (workspace: string, text: string, threadId?: string) =>
+    request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId }),
+  interrupt: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
+  rename: (workspace: string, id: string, name: string) =>
+    request(inWorkspace(threadPath(id) + '/name', workspace), { name }),
+  decide: (workspace: string, threadId: string, id: string, accept: boolean) =>
+    request(inWorkspace(threadPath(threadId) + '/approval', workspace), { id, accept }),
 }

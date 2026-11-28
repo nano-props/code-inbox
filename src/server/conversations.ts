@@ -41,14 +41,16 @@ function chatTurn(turn: CodexTurn): Turn {
   }
 }
 
-export function conversations(codex: Codex, workspace: string) {
+export function conversations(codex: Codex) {
   const runtimes = new Map<string, LiveThread>()
   const subscribers = new Set<(threadId: string) => void>()
   const approvals = new Map<string, { id: string | number; threadId: string }>()
   const starting = new Set<string>()
-  const managed = new Set<string>()
+  // The first turn can be live before Codex exposes it through stored history.
+  const freshThreads = new Map<string, Thread>()
+  const managed = new Map<string, string>()
   let revision = 0
-  const options = { cwd: workspace, sandbox: 'workspace-write', approvalPolicy: 'on-request' }
+  const options = { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
   const supportedApprovals = new Map([
     ['item/commandExecution/requestApproval', 'Run a command'],
     ['item/fileChange/requestApproval', 'Change files'],
@@ -114,6 +116,7 @@ export function conversations(codex: Codex, workspace: string) {
         update(threadId, { ...live(threadId), turn: chatTurn(event.turn) })
         break
       case 'turn/completed': {
+        freshThreads.delete(threadId)
         const state = live(threadId)
         const turn = chatTurn(event.turn)
         const messages = new Map(state.turn?.id === turn.id ? state.turn.messages.map((message) => [message.id, message]) : [])
@@ -142,33 +145,41 @@ export function conversations(codex: Codex, workspace: string) {
     }
   })
 
-  async function read(threadId: string) {
+  async function read(workspace: string, threadId: string) {
     const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId })
     if (thread.cwd !== workspace) throw new Error('Conversation is outside this workspace')
     return threadSummary(thread)
   }
 
-  async function send(threadId: string | undefined, text: string) {
+  async function send(workspace: string, threadId: string | undefined, text: string) {
     const resume = Boolean(threadId)
     const thread = threadId
-      ? await read(threadId)
-      : (await codex.request<{ thread: Thread }>('thread/start', options)).thread
+      ? await read(workspace, threadId)
+      : (await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })).thread
     threadId = thread.id
     if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') {
       throw new Error('A reply is already running in this conversation')
     }
 
+    const summary = threadSummary(thread)
+    if (!resume) {
+      summary.preview = text
+      freshThreads.set(threadId, summary)
+    }
     starting.add(threadId)
-    managed.add(threadId)
+    managed.set(threadId, workspace)
     try {
-      if (resume) await codex.request('thread/resume', { ...options, threadId, excludeTurns: true })
+      if (resume) await codex.request('thread/resume', { ...options, cwd: workspace, threadId, excludeTurns: true })
       const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
         threadId,
         input: [{ type: 'text', text, text_elements: [] }],
       })
       const existing = live(threadId)
       if (existing.turn?.id !== turn.id) update(threadId, { ...existing, turn: chatTurn(turn) })
-      return { thread: threadSummary(thread), live: live(threadId) }
+      return { thread: summary, live: live(threadId) }
+    } catch (error) {
+      if (!resume) freshThreads.delete(threadId)
+      throw error
     } finally {
       starting.delete(threadId)
     }
@@ -177,15 +188,24 @@ export function conversations(codex: Codex, workspace: string) {
   return {
     live,
     subscribers,
-    async list(cursor?: string) {
+    workspaceFor: (threadId: string) => managed.get(threadId),
+    async list(workspace: string, cursor?: string) {
       const page = await codex.request<Page<Thread>>('thread/list', {
         cwd: workspace, sourceKinds: ['cli', 'vscode', 'appServer'], modelProviders: [],
         sortKey: 'updated_at', limit: 40, cursor,
       })
-      return { data: page.data.map(threadSummary), nextCursor: page.nextCursor }
+      const data = page.data.map(threadSummary)
+      if (!cursor) {
+        const storedIds = new Set(data.map((thread) => thread.id))
+        data.unshift(...[...freshThreads.values()].reverse().filter((thread) => thread.cwd === workspace && !storedIds.has(thread.id)))
+      }
+      return { data, nextCursor: page.nextCursor }
     },
-    async history(threadId: string, cursor?: string) {
-      const thread = await read(threadId)
+    async history(workspace: string, threadId: string, cursor?: string) {
+      const fresh = freshThreads.get(threadId)
+      if (fresh?.cwd === workspace && !cursor) return { thread: fresh, turns: [], nextCursor: null, live: live(threadId) }
+
+      const thread = await read(workspace, threadId)
       const page = await codex.request<Page<CodexTurn>>('thread/turns/list', {
         threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
       }).catch(async (error: unknown) => {
@@ -200,19 +220,20 @@ export function conversations(codex: Codex, workspace: string) {
       return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId) }
     },
     send,
-    async interrupt(threadId: string) {
+    async interrupt(workspace: string, threadId: string) {
+      if (managed.get(threadId) !== workspace) return
       const turn = live(threadId).turn
       if (turn?.status === 'inProgress') {
         await codex.request('turn/interrupt', { threadId, turnId: turn.id })
       }
     },
-    async rename(threadId: string, name: string) {
-      await read(threadId)
+    async rename(workspace: string, threadId: string, name: string) {
+      await read(workspace, threadId)
       await codex.request('thread/name/set', { threadId, name })
     },
-    decide(threadId: string, key: string, accept: boolean) {
+    decide(workspace: string, threadId: string, key: string, accept: boolean) {
       const approval = approvals.get(key)
-      if (!approval || approval.threadId !== threadId) throw new Error('This approval is no longer pending')
+      if (managed.get(threadId) !== workspace || !approval || approval.threadId !== threadId) throw new Error('This approval is no longer pending')
       codex.reply({ id: approval.id, result: { decision: accept ? 'accept' : 'decline' } })
       removeApproval(threadId, approval.id)
     },

@@ -1,4 +1,4 @@
-# codex-inbox
+# Codex Inbox
 
 A browser chat for Codex with a conversation list and message bubbles. The Hono server launches
 one official Codex App Server through Execa and exchanges JSON-RPC messages over stdio.
@@ -20,11 +20,17 @@ on PATH or at `INBOX_CODEX_BIN`. Sign in with `codex login` as the system user
 that will run the app. Bun and the repository files are only needed to build it.
 
 ```sh
-INBOX_WORKSPACE=/absolute/path/to/project ./dist/codex-inbox
+./dist/codex-inbox
 ```
 
-Open http://127.0.0.1:4310. Conversation history uses Codex's stored threads for the selected
-workspace. Enter sends a message and Shift+Enter inserts a new line. Closing a tab leaves the
+Open http://127.0.0.1:4310. Use the Workspaces list in the sidebar to switch between directories.
+Select its plus button to add an existing directory on the server. Each workspace displays its own Codex conversations.
+The browser remembers the last selection, and one App Server handles all workspaces.
+The first launch registers the working directory when no initial path is supplied.
+Conversation links use `/workspaces/<workspace-id>/conversations/<thread-id>`.
+Open or refresh a conversation link directly to return to that conversation after signing in.
+
+Enter sends a message and Shift+Enter inserts a new line. Closing a tab leaves the
 server and active replies running. Stopping the server with Ctrl+C or SIGTERM stops its
 App Server child.
 
@@ -35,14 +41,21 @@ then `bun run start`.
 
 | Setting | Default |
 | --- | --- |
-| `INBOX_WORKSPACE` | Directory from which the server starts |
+| `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
+| `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores the workspace registry in `workspaces.json`. |
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
 | `INBOX_CODEX_BIN` | `codex` from PATH |
-| `INBOX_USERNAME` | `inbox` when password authentication is enabled |
-| `INBOX_PASSWORD` | Unset for local access. Required when listening on a network interface. |
+| `INBOX_PASSWORD` | A random password generated at every startup when unset or empty. |
 
-For server use, place the app behind an HTTPS reverse proxy and preserve streaming responses
-for `/api/events`. Use one instance per workspace or trusted user group. The Basic Auth login
-grants access to the same backend Codex account and workspace. The UI supports text messages,
+Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
+generates a new random password and prints it in the startup log. Set
+`INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.
+The session uses an HttpOnly cookie and expires after 24 hours or a server restart.
+API clients can send `Authorization: Bearer <password>`. Basic authentication remains
+compatible with existing clients and only checks the password.
+
+For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
+and preserve streaming responses for `/api/events`. An instance grants signed-in users
+access to the same backend Codex account and workspace picker. The UI supports text messages,
 stopping replies, renaming conversations, and command/file change approvals.

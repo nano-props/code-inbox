@@ -36,3 +36,8 @@ export interface Page<T> {
   data: T[]
   nextCursor: string | null
 }
+
+export interface Workspace {
+  id: string
+  path: string
+}
