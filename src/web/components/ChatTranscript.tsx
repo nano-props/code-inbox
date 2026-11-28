@@ -1,7 +1,7 @@
 import { t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
-import { MessageCircle, Terminal } from '@lucide/vue'
 import type { Message } from '../../shared/chat.ts'
+import inboxIcon from '../inbox-icon.svg?no-inline'
 import { useInbox } from '../stores/inbox.ts'
 import { AttachmentChips } from './AttachmentChips.tsx'
 import { MessageBody } from './MessageBody.tsx'
@@ -15,7 +15,7 @@ function renderMessage(message: Message) {
       key={message.id}
       aria-label={message.role === 'user' ? t('you') : 'Codex'}
     >
-      {message.role === 'assistant' && <span class="avatar"><Terminal size={17} aria-hidden="true" /></span>}
+      {message.role === 'assistant' && <img class="avatar" src={inboxIcon} alt="" />}
       <div class="bubble">
         {!!message.attachments?.length && <AttachmentChips names={message.attachments} />}
         {message.text && <MessageBody message={message} />}
@@ -112,9 +112,7 @@ export const ChatTranscript = defineComponent({
               )}
               {!hasContent && !showPending && !inbox.active && (
                 <div class="empty-chat">
-                  <div class="empty-icon">
-                    <MessageCircle size={24} stroke-width={1.6} />
-                  </div>
+                  <img class="empty-icon" src={inboxIcon} alt="" />
                   {inbox.showArchived ? <h2>{t('archivedConversations')}</h2> : (
                     <>
                       <h2>{t(inbox.activeWorkspaceId ? 'startConversation' : 'noOpenWorkspaces')}</h2>

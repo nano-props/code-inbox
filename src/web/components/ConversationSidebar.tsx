@@ -1,6 +1,7 @@
 import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
-import { Archive, ChevronDown, Inbox, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
+import { Archive, ChevronDown, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
+import inboxIcon from '../inbox-icon.svg?no-inline'
 import { useAuth } from '../stores/auth.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
@@ -72,9 +73,7 @@ export const ConversationSidebar = defineComponent({
     return () => (
       <aside id="conversation-sidebar" class="sidebar" aria-label={t('conversations')}>
         <div class="sidebar-heading">
-          <span class="brand-icon">
-            <Inbox size={17} />
-          </span>
+          <img class="brand-icon" src={inboxIcon} alt="" />
           <span class="brand">Codex Inbox</span>
         </div>
         <ScrollArea class="sidebar-scroll">

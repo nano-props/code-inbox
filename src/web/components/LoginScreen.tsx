@@ -1,6 +1,7 @@
 import { displayError, t } from '../i18n/index.ts'
 import { defineComponent, ref } from 'vue'
-import { CircleAlert, Inbox } from '@lucide/vue'
+import { CircleAlert } from '@lucide/vue'
+import inboxIcon from '../inbox-icon.svg?no-inline'
 import { useAuth } from '../stores/auth.ts'
 import { ScrollArea } from './ScrollArea.tsx'
 
@@ -21,9 +22,7 @@ export const LoginScreen = defineComponent({
         <main class="login-screen">
           <section class="login-panel" aria-labelledby="login-title">
             <div class="login-heading">
-              <span class="brand-icon">
-                <Inbox size={20} />
-              </span>
+              <img class="brand-icon" src={inboxIcon} alt="" />
               <h1 id="login-title">Codex Inbox</h1>
             </div>
             {auth.phase === 'loading' && (
