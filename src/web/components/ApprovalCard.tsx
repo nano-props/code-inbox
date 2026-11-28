@@ -2,9 +2,8 @@ import { defineComponent } from 'vue'
 import type { PropType } from 'vue'
 import type { Approval } from '../../shared/chat.ts'
 import { t } from '../i18n/index.ts'
+import { FileChangeList } from './FileChangeList.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
-
-const fileAction = { add: 'approvalAdd', update: 'approvalUpdate', delete: 'approvalDelete' } as const
 
 export const ApprovalCard = defineComponent({
   props: { approval: { type: Object as PropType<Approval>, required: true } },
@@ -34,14 +33,7 @@ export const ApprovalCard = defineComponent({
           )}
           {approval.kind === 'changeFiles' && (approval.changes?.length ? (
             <ScrollArea class="approval-files">
-              <ul>
-                {approval.changes.map(({ path, kind, movePath }) => (
-                  <li key={path}>
-                    {t(movePath ? 'approvalMove' : fileAction[kind])} <code>{path}</code>
-                    {movePath && <> → <code>{movePath}</code></>}
-                  </li>
-                ))}
-              </ul>
+              <FileChangeList changes={approval.changes} />
             </ScrollArea>
           ) : <p>{t('approvalFileListUnavailable')}</p>)}
           <div class="approval-actions">

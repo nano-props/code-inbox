@@ -18,6 +18,7 @@ import {
 } from 'reka-ui'
 import type { WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { useInbox } from '../stores/inbox.ts'
+import { ScrollArea } from './ScrollArea.tsx'
 
 function folderName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path
@@ -156,32 +157,34 @@ export const WorkspaceNavigation = defineComponent({
                     </button>
                   </DialogClose>
                 </header>
-                <form class="workspace-form" onSubmit={add}>
-                  <DialogDescription>{t('workspaceDescription')}</DialogDescription>
-                  <label for="workspace-path">{t('workspaceDirectory')}</label>
-                  <input
-                    id="workspace-path"
-                    ref={pathInput}
-                    value={path.value}
-                    placeholder="/path/to/project"
-                    onInput={(event) => (path.value = (event.target as HTMLInputElement).value)}
-                  />
-                  {error.value && (
-                    <p class="workspace-form-error" role="alert">
-                      {displayError(error.value)}
-                    </p>
-                  )}
-                  <div class="workspace-form-actions">
-                    <DialogClose asChild>
-                      <button type="button" class="quiet-button" disabled={saving.value}>
-                        {t('cancel')}
+                <ScrollArea class="dialog-scroll">
+                  <form class="workspace-form" onSubmit={add}>
+                    <DialogDescription>{t('workspaceDescription')}</DialogDescription>
+                    <label for="workspace-path">{t('workspaceDirectory')}</label>
+                    <input
+                      id="workspace-path"
+                      ref={pathInput}
+                      value={path.value}
+                      placeholder="/path/to/project"
+                      onInput={(event) => (path.value = (event.target as HTMLInputElement).value)}
+                    />
+                    {error.value && (
+                      <p class="workspace-form-error" role="alert">
+                        {displayError(error.value)}
+                      </p>
+                    )}
+                    <div class="workspace-form-actions">
+                      <DialogClose asChild>
+                        <button type="button" class="quiet-button" disabled={saving.value}>
+                          {t('cancel')}
+                        </button>
+                      </DialogClose>
+                      <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()}>
+                        {saving.value ? t('addingWorkspace') : t('addWorkspace')}
                       </button>
-                    </DialogClose>
-                    <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()}>
-                      {saving.value ? t('addingWorkspace') : t('addWorkspace')}
-                    </button>
-                  </div>
-                </form>
+                    </div>
+                  </form>
+                </ScrollArea>
               </DialogContent>
             </DialogPortal>
           </DialogRoot>
@@ -214,19 +217,21 @@ export const WorkspaceNavigation = defineComponent({
                 </DropdownMenuTrigger>
                 <DropdownMenuPortal>
                   <DropdownMenuContent class="sidebar-action-menu" align="end" sideOffset={4}>
-                    <DropdownMenuItem class="sidebar-action-item" disabled={changing.value || index === 0}
-                      onSelect={() => void move(workspace.id, 'first')}>
-                      <ArrowUpToLine size={15} aria-hidden="true" /> {t('moveWorkspaceFirst')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="sidebar-action-item"
-                      disabled={changing.value || index === inbox.workspaces.length - 1}
-                      onSelect={() => void move(workspace.id, 'last')}>
-                      <ArrowDownToLine size={15} aria-hidden="true" /> {t('moveWorkspaceLast')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="sidebar-action-item danger" disabled={changing.value}
-                      onSelect={() => void close(workspace.id, index)}>
-                      <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
-                    </DropdownMenuItem>
+                    <ScrollArea class="menu-scroll">
+                      <DropdownMenuItem class="sidebar-action-item" disabled={changing.value || index === 0}
+                        onSelect={() => void move(workspace.id, 'first')}>
+                        <ArrowUpToLine size={15} aria-hidden="true" /> {t('moveWorkspaceFirst')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="sidebar-action-item"
+                        disabled={changing.value || index === inbox.workspaces.length - 1}
+                        onSelect={() => void move(workspace.id, 'last')}>
+                        <ArrowDownToLine size={15} aria-hidden="true" /> {t('moveWorkspaceLast')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="sidebar-action-item danger" disabled={changing.value}
+                        onSelect={() => void close(workspace.id, index)}>
+                        <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
+                      </DropdownMenuItem>
+                    </ScrollArea>
                   </DropdownMenuContent>
                 </DropdownMenuPortal>
               </DropdownMenuRoot>

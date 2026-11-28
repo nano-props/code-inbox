@@ -1,9 +1,11 @@
 import { Check, ChevronRight, Circle, CircleMinus, CircleX, ListChecks, LoaderCircle } from '@lucide/vue'
 import { defineComponent, ref, watch } from 'vue'
 import type { PropType } from 'vue'
-import type { ActivityItem, Turn } from '../../shared/chat.ts'
+import type { ActivityDetails, ActivityItem, Turn } from '../../shared/chat.ts'
 import type { MessageKey } from '../i18n/en.ts'
 import { t } from '../i18n/index.ts'
+import { FileChangeList } from './FileChangeList.tsx'
+import { ScrollArea } from './ScrollArea.tsx'
 
 const actionLabels = {
   read: 'activityRead',
@@ -18,7 +20,9 @@ const actionLabels = {
 
 function actionText(item: Exclude<ActivityItem, { kind: 'summary' }>) {
   const action = t(actionLabels[item.kind])
-  return item.label ? `${action} · ${item.label}` : action
+  const count = item.details?.type === 'files' ? item.details.total : item.details?.reads?.total
+  const context = count ? t('activityFileCount', { count }) : item.label
+  return context ? `${action} · ${context}` : action
 }
 
 const indicators = {
@@ -42,6 +46,62 @@ function indicator(status: keyof typeof indicators) {
 
 function previewText(text: string) {
   return text.trim().split('\n', 1)[0].replace(/^#+\s+/, '').replace(/\*\*/g, '')
+}
+
+function renderActionDetails(details: ActivityDetails) {
+  if (details.type === 'files') {
+    const remaining = details.total - details.changes.length
+    return (
+      <>
+        <FileChangeList changes={details.changes} />
+        {remaining > 0 && <p>{t('activityMoreFiles', { count: remaining })}</p>}
+      </>
+    )
+  }
+  const reads = details.reads
+  const remaining = reads ? reads.total - reads.paths.length : 0
+  return (
+    <>
+      {reads && (
+        <>
+          <strong>{t('activityReadPaths')}</strong>
+          <ul class="turn-progress-read-paths">
+            {reads.paths.map((path) => <li key={path}><code>{path}</code></li>)}
+          </ul>
+          {remaining > 0 && <p>{t('activityMoreFiles', { count: remaining })}</p>}
+        </>
+      )}
+      {details.cwd && (
+        <dl class="turn-progress-command-directory">
+          <dt>{t('approvalWorkingDirectory')}</dt>
+          <dd><code>{details.cwd}</code></dd>
+        </dl>
+      )}
+      {details.command && <pre><code>{details.command}</code></pre>}
+      {details.truncated && <p>{t('activityCommandTruncated')}</p>}
+    </>
+  )
+}
+
+function renderAction(item: Exclude<ActivityItem, { kind: 'summary' }>, active: boolean) {
+  const row = (
+    <>
+      {indicator(!active && item.status === 'inProgress' ? 'interrupted' : item.status)}
+      <span class="turn-progress-action-label">{actionText(item)}</span>
+    </>
+  )
+  return (
+    <li key={item.id}>
+      {item.details ? (
+        <details class="turn-progress-action">
+          <summary class="turn-progress-action-row">
+            {row}<ChevronRight size={13} aria-hidden="true" class="turn-progress-action-chevron" />
+          </summary>
+          <div class="turn-progress-action-details">{renderActionDetails(item.details)}</div>
+        </details>
+      ) : <div class="turn-progress-action-row">{row}</div>}
+    </li>
+  )
 }
 
 function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
@@ -87,7 +147,7 @@ function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
         {timer}
         <ChevronRight size={15} aria-hidden="true" class="turn-progress-chevron" />
       </summary>
-      <div class="turn-progress-body">
+      <ScrollArea class="turn-progress-scroll" contentClass="turn-progress-body">
         {plan && (
           <div class="turn-progress-plan">
             <strong>{t('activityPlan')}</strong>
@@ -109,15 +169,10 @@ function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
                 <strong>{t('activitySummary')}</strong>
                 {item.sections.filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
               </li>
-            ) : (
-              <li key={item.id}>
-                {indicator(!active && item.status === 'inProgress' ? 'interrupted' : item.status)}
-                <span>{actionText(item)}</span>
-              </li>
-            ))}
+            ) : renderAction(item, active))}
           </ul>
         )}
-      </div>
+      </ScrollArea>
     </details>
   )
 }

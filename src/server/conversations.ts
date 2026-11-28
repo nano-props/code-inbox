@@ -1,7 +1,7 @@
 import type { Approval, FileChange, LiveThread, Message, Page, PlanStep, Thread, ThreadAction, Turn, TurnActivity } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import { attachmentName } from '../shared/attachments.ts'
-import { activityFromItems, appendSummary, mergeActivity, readActivityItem } from './activity.ts'
+import { activityFromItems, appendSummary, mergeActivity, readActivityItem, readFileChanges } from './activity.ts'
 import type { CodexActivityItem } from './activity.ts'
 import { messagePreview, readAttachmentText } from './attachments.ts'
 import type { AttachmentStore, TextElement } from './attachments.ts'
@@ -11,7 +11,6 @@ import type { Codex } from './codex.ts'
 interface CodexItem extends CodexActivityItem {
   text?: string
   content?: { type: string; text?: string; text_elements?: TextElement[] }[]
-  changes?: { path: string; kind: { type: FileChange['kind']; move_path?: string | null } }[]
 }
 
 interface CodexTurn {
@@ -119,9 +118,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
 
   function rememberFileChange(threadId: string, item: CodexItem) {
     if (item.type !== 'fileChange' || !item.changes?.length) return
-    const changes = item.changes.map(({ path, kind }) => ({
-      path, kind: kind.type, movePath: kind.move_path ?? undefined,
-    }))
+    const changes = readFileChanges(item.changes)
     let items = fileChanges.get(threadId)
     if (!items) {
       items = new Map()

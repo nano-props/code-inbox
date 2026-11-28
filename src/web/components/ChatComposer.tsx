@@ -5,26 +5,27 @@ import { attachmentName } from '../../shared/attachments.ts'
 import { useInbox } from '../stores/inbox.ts'
 import { ApprovalCard } from './ApprovalCard.tsx'
 import { AttachmentChips } from './AttachmentChips.tsx'
+import { ScrollArea } from './ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
   setup() {
     const inbox = useInbox()
     const composer = ref<HTMLTextAreaElement>()
+    const composerContent = ref<HTMLElement>()
     const picker = ref<HTMLInputElement>()
 
-    watch(composer, (element, _, onCleanup) => {
-      if (!element || CSS.supports('field-sizing: content')) return
+    watch([composer, composerContent], ([element, content], _, onCleanup) => {
+      if (!element || !content) return
+      const autoSize = CSS.supports('field-sizing: content')
       function resize() {
-        if (!element) return
-        element.style.height = 'auto'
-        element.style.height = `${element.scrollHeight}px`
+        if (!element || !content) return
+        if (!autoSize) {
+          element.style.height = 'auto'
+          element.style.height = `${element.scrollHeight}px`
+        }
+        content.style.height = `${element.scrollHeight}px`
       }
-      let width = 0
-      const observer = new ResizeObserver(([entry]) => {
-        if (entry.contentRect.width === width) return
-        width = entry.contentRect.width
-        resize()
-      })
+      const observer = new ResizeObserver(resize)
       observer.observe(element)
       const stop = watch(() => inbox.draft, resize, { flush: 'post', immediate: true })
       onCleanup(() => {
@@ -41,17 +42,21 @@ export const ChatComposer = defineComponent({
 
     return () => (
       <div class="composer-zone">
-        {inbox.live.approvals.map((approval) => (
-          <ApprovalCard key={approval.id} approval={approval} onDecide={(accept) => void inbox.decide(approval.id, accept)} />
-        ))}
-        {inbox.error && (
-          <div class="error" role="alert">
-            <CircleAlert size={16} />
-            <span>{displayError(inbox.error)}</span>
-            <button class="icon-button" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
-              <X size={15} />
-            </button>
-          </div>
+        {!!(inbox.live.approvals.length || inbox.error) && (
+          <ScrollArea class="composer-notices">
+            {inbox.live.approvals.map((approval) => (
+              <ApprovalCard key={approval.id} approval={approval} onDecide={(accept) => void inbox.decide(approval.id, accept)} />
+            ))}
+            {inbox.error && (
+              <div class="error" role="alert">
+                <CircleAlert size={16} />
+                <span>{displayError(inbox.error)}</span>
+                <button class="icon-button" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+          </ScrollArea>
         )}
         <form
           class="composer"
@@ -85,28 +90,40 @@ export const ChatComposer = defineComponent({
           {inbox.draftFiles.length > 0 && (
             <AttachmentChips names={inbox.draftFiles.map((file) => attachmentName(file.name))} onRemove={inbox.removeAttachment} />
           )}
-          <textarea
-            ref={composer}
-            rows={1}
-            enterkeyhint="send"
-            maxlength={32000}
-            readonly={inbox.draftSending}
-            aria-label={t('messageCodex')}
-            placeholder={t('messagePlaceholder')}
-            value={inbox.draft}
-            onInput={(event) => (inbox.draft = (event.target as HTMLTextAreaElement).value)}
-            onPaste={(event) => {
-              if (!event.clipboardData?.files.length) return
-              event.preventDefault()
-              inbox.attachFiles(Array.from(event.clipboardData.files))
-            }}
-            onKeydown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
-                event.preventDefault()
-                void inbox.send()
-              }
-            }}
-          />
+          <ScrollArea class="composer-scroll" renderViewport={({ viewport, content }) => (
+            <>
+              <textarea
+                ref={(value) => {
+                  composer.value = value instanceof HTMLTextAreaElement ? value : undefined
+                  viewport(value)
+                }}
+                class="scroll-area-viewport"
+                rows={1}
+                enterkeyhint="send"
+                maxlength={32000}
+                readonly={inbox.draftSending}
+                aria-label={t('messageCodex')}
+                placeholder={t('messagePlaceholder')}
+                value={inbox.draft}
+                onInput={(event) => (inbox.draft = (event.target as HTMLTextAreaElement).value)}
+                onPaste={(event) => {
+                  if (!event.clipboardData?.files.length) return
+                  event.preventDefault()
+                  inbox.attachFiles(Array.from(event.clipboardData.files))
+                }}
+                onKeydown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+                    event.preventDefault()
+                    void inbox.send()
+                  }
+                }}
+              />
+              <span class="composer-scroll-content" aria-hidden="true" ref={(value) => {
+                composerContent.value = value instanceof HTMLElement ? value : undefined
+                content(value)
+              }} />
+            </>
+          )} />
           <div class="composer-toolbar">
             <button
               type="button"

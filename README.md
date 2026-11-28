@@ -72,6 +72,8 @@ access to the same backend Codex account and workspace picker. The UI supports t
 stopping replies, renaming conversations, and command/file change approvals.
 During a reply, the transcript shows elapsed time and the latest activity. Expand it to see plan
 steps, tool activity, and reasoning summaries when Codex provides them.
+Expand a command or file change to see the command text, working directory, or affected paths
+reported by Codex.
 Use a conversation's row menu to archive or permanently delete it. The archived conversations
 view lets you read and restore archived threads. Permanent deletion includes spawned child threads.
 

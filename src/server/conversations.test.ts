@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ActivityItem } from '../shared/chat.ts'
 import { openAttachmentStore } from './attachments.ts'
 import { CodexRequestError } from './codex.ts'
 import type { Codex } from './codex.ts'
@@ -98,19 +99,54 @@ test('progress streams official summary parts and tool status into the finished 
     ...turnParams, itemId: 'reasoning', contentIndex: 0, delta: 'raw reasoning sentinel',
   } })
   const command = {
-    id: 'command', type: 'commandExecution', command: 'command sentinel',
-    commandActions: [{ type: 'read', path: 'README.md' }],
+    id: 'command', type: 'commandExecution', command: 'cat README.md && cat guide.md && cat README.md', cwd: '/workspace',
+    aggregatedOutput: 'This output is not part of the activity details',
+    commandActions: [
+      { type: 'read', path: 'README.md' },
+      { type: 'read', path: 'guide.md' },
+      { type: 'read', path: 'README.md' },
+    ],
+  }
+  const files = {
+    id: 'patch', type: 'fileChange', changes: [
+      { path: 'old.md', kind: { type: 'update', move_path: 'new.md' }, diff: 'internal patch contents' },
+      { path: 'guide.md', kind: { type: 'add' } },
+      { path: 'obsolete.md', kind: { type: 'delete' } },
+    ],
   }
   emit({ method: 'item/started', params: { ...turnParams, item: { ...command, status: 'inProgress' } } })
-  expect(chat.live(thread.id).turn?.activity?.items.at(-1)).toEqual({
-    id: 'command', kind: 'read', label: 'README.md', status: 'inProgress',
-  })
-  emit({ method: 'item/completed', params: { ...turnParams, item: { ...command, status: 'completed' } } })
-  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+  emit({ method: 'item/started', params: { ...turnParams, item: { ...files, status: 'inProgress' } } })
+  const activity = chat.live(thread.id).turn?.activity
+  const runningCommand = {
+    id: 'command', kind: 'read', status: 'inProgress',
+    details: {
+      type: 'command', command: command.command, cwd: '/workspace',
+      reads: { paths: ['README.md', 'guide.md'], total: 2 },
+    },
+  } satisfies ActivityItem
+  const runningFiles = {
+    id: 'patch', kind: 'files', status: 'inProgress',
+    details: { type: 'files', total: 3, changes: [
+      { path: 'old.md', kind: 'update', movePath: 'new.md' },
+      { path: 'guide.md', kind: 'add' },
+      { path: 'obsolete.md', kind: 'delete' },
+    ] },
+  } satisfies ActivityItem
+  expect(activity?.items[1]).toEqual(runningCommand)
+  expect(activity?.items[2]).toEqual(runningFiles)
+  const completed = [
+    { id: 'command', type: 'commandExecution', status: 'completed' },
+    { id: 'patch', type: 'fileChange', status: 'completed' },
+  ]
+  for (const item of completed) emit({ method: 'item/completed', params: { ...turnParams, item } })
+  emit({ method: 'turn/completed', params: {
+    threadId: thread.id, turn: { ...turn, status: 'completed', items: completed },
+  } })
   expect(chat.live(thread.id).turn?.activity).toEqual({
     items: [
       { id: 'reasoning', kind: 'summary', sections: ['Check the project', 'Then run checks'] },
-      { id: 'command', kind: 'read', label: 'README.md', status: 'completed' },
+      { ...runningCommand, status: 'completed' },
+      { ...runningFiles, status: 'completed' },
     ],
     plan: { steps: [{ step: 'Read the project', status: 'inProgress' }] },
   })

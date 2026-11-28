@@ -18,12 +18,17 @@ export interface Message {
 
 export type ActivityStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
 
+export type ActivityDetails =
+  | { type: 'command'; command?: string; cwd?: string; truncated?: true; reads?: { paths: string[]; total: number } }
+  | { type: 'files'; changes: FileChange[]; total: number }
+
 export type ActivityItem = { id: string } & (
   { kind: 'summary'; sections: string[] }
   | {
     kind: 'read' | 'list' | 'search' | 'command' | 'files' | 'tool' | 'webSearch' | 'agent'
     status: ActivityStatus
     label?: string
+    details?: ActivityDetails
   }
 )
 

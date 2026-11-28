@@ -18,6 +18,7 @@ import type { PropType } from 'vue'
 import type { Thread, ThreadAction } from '../../shared/chat.ts'
 import { asError, displayError, t } from '../i18n/index.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
+import { ScrollArea } from './ScrollArea.tsx'
 
 export const ConversationActions = defineComponent({
   props: { thread: { type: Object as PropType<Thread>, required: true } },
@@ -62,16 +63,18 @@ export const ConversationActions = defineComponent({
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
             <DropdownMenuContent class="sidebar-action-menu" align="end" sideOffset={4}>
-              <DropdownMenuItem
-                class="sidebar-action-item"
-                onSelect={() => void change(inbox.showArchived ? 'unarchive' : 'archive')}
-              >
-                {inbox.showArchived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
-                {t(inbox.showArchived ? 'restoreConversation' : 'archiveConversation')}
-              </DropdownMenuItem>
-              <DropdownMenuItem class="sidebar-action-item danger" onSelect={() => showConfirmation(true)}>
-                <Trash2 size={15} aria-hidden="true" /> {t('deleteConversation')}
-              </DropdownMenuItem>
+              <ScrollArea class="menu-scroll">
+                <DropdownMenuItem
+                  class="sidebar-action-item"
+                  onSelect={() => void change(inbox.showArchived ? 'unarchive' : 'archive')}
+                >
+                  {inbox.showArchived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+                  {t(inbox.showArchived ? 'restoreConversation' : 'archiveConversation')}
+                </DropdownMenuItem>
+                <DropdownMenuItem class="sidebar-action-item danger" onSelect={() => showConfirmation(true)}>
+                  <Trash2 size={15} aria-hidden="true" /> {t('deleteConversation')}
+                </DropdownMenuItem>
+              </ScrollArea>
             </DropdownMenuContent>
           </DropdownMenuPortal>
         </DropdownMenuRoot>
@@ -83,18 +86,20 @@ export const ConversationActions = defineComponent({
               <header class="settings-heading">
                 <DialogTitle>{t('deleteConversation')}</DialogTitle>
               </header>
-              <div class="workspace-form">
-                <DialogDescription>{t('deleteConversationWarning', { name: titleFor(props.thread) })}</DialogDescription>
-                {error.value && <p class="workspace-form-error" role="alert">{displayError(error.value)}</p>}
-                <div class="workspace-form-actions">
-                  <DialogClose asChild>
-                    <button type="button" class="quiet-button" disabled={busy.value}>{t('cancel')}</button>
-                  </DialogClose>
-                  <button type="button" class="small-primary delete-conversation" disabled={busy.value} onClick={() => void change('delete')}>
-                    {t('deleteConversation')}
-                  </button>
+              <ScrollArea class="dialog-scroll">
+                <div class="workspace-form">
+                  <DialogDescription>{t('deleteConversationWarning', { name: titleFor(props.thread) })}</DialogDescription>
+                  {error.value && <p class="workspace-form-error" role="alert">{displayError(error.value)}</p>}
+                  <div class="workspace-form-actions">
+                    <DialogClose asChild>
+                      <button type="button" class="quiet-button" disabled={busy.value}>{t('cancel')}</button>
+                    </DialogClose>
+                    <button type="button" class="small-primary delete-conversation" disabled={busy.value} onClick={() => void change('delete')}>
+                      {t('deleteConversation')}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </ScrollArea>
             </DialogContent>
           </DialogPortal>
         </DialogRoot>

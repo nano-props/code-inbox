@@ -22,6 +22,7 @@ import {
   SelectViewport,
 } from 'reka-ui'
 import { modes, palettes, usePreferences } from '../stores/preferences.ts'
+import { ScrollArea } from './ScrollArea.tsx'
 
 interface SettingSelectProps {
   id: string
@@ -46,16 +47,20 @@ const SettingSelect = defineComponent<SettingSelectProps>({
           </SelectTrigger>
           <SelectPortal>
             <SelectContent class="select-menu" position="popper" align="end" sideOffset={4}>
-              <SelectViewport>
-                {props.options.map((item) => (
-                  <SelectItem class="select-item" value={item.id} key={item.id}>
-                    <SelectItemIndicator>
-                      <Check size={14} />
-                    </SelectItemIndicator>
-                    <SelectItemText>{item.label}</SelectItemText>
-                  </SelectItem>
-                ))}
-              </SelectViewport>
+              <ScrollArea class="menu-scroll select-scroll" renderViewport={({ viewport, content }) => (
+                <SelectViewport ref={viewport} class="scroll-area-viewport">
+                  <div ref={content}>
+                    {props.options.map((item) => (
+                      <SelectItem class="select-item" value={item.id} key={item.id}>
+                        <SelectItemIndicator>
+                          <Check size={14} />
+                        </SelectItemIndicator>
+                        <SelectItemText>{item.label}</SelectItemText>
+                      </SelectItem>
+                    ))}
+                  </div>
+                </SelectViewport>
+              )} />
             </SelectContent>
           </SelectPortal>
         </SelectRoot>
@@ -84,7 +89,7 @@ export const AppearanceSettings = defineComponent({
               </DialogClose>
             </header>
             <DialogDescription class="sr-only">{t('settingsDescription')}</DialogDescription>
-            <div class="settings-body">
+            <ScrollArea class="dialog-scroll" contentClass="settings-body">
               <SettingSelect
                 id="settings-palette"
                 label={t('themePreset')}
@@ -106,7 +111,7 @@ export const AppearanceSettings = defineComponent({
                 options={[{ id: 'auto', label: t('system') }, ...languages]}
                 onChange={preferences.setLanguage}
               />
-            </div>
+            </ScrollArea>
           </DialogContent>
         </DialogPortal>
       </DialogRoot>
