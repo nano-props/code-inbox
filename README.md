@@ -46,6 +46,7 @@ then `bun run start`.
 | --- | --- |
 | `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
 | `INBOX_DATA_DIR` | `~/.codex-inbox`. Stores `workspaces.json` and uploaded message attachments. |
+| `INBOX_ATTACHMENT_STORAGE_MIB` | `1024`. Total attachment quota per server data directory, in MiB. |
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
 | `INBOX_CODEX_BIN` | `codex` from PATH |
@@ -53,6 +54,7 @@ then `bun run start`.
 
 Use the workspace row menu to close a workspace. Codex Inbox remembers which workspaces are open,
 even when the list is empty. Closing a workspace leaves its directory and Codex conversations intact.
+The same menu can move a workspace to the top or bottom of the list. The server saves that order.
 
 Sign in through the Codex Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
 generates a new random password and prints it in the startup log. Set
@@ -68,6 +70,8 @@ For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarde
 and preserve streaming responses for `/api/events`. An instance grants signed-in users
 access to the same backend Codex account and workspace picker. The UI supports text messages,
 stopping replies, renaming conversations, and command/file change approvals.
+During a reply, the transcript shows elapsed time and the latest activity. Expand it to see plan
+steps, tool activity, and reasoning summaries when Codex provides them.
 Use a conversation's row menu to archive or permanently delete it. The archived conversations
 view lets you read and restore archived threads. Permanent deletion includes spawned child threads.
 
@@ -76,3 +80,7 @@ sent with the message, with or without text. Each message accepts up to 5 files,
 12 MiB total. PNG, JPEG and WebP images are sent as image inputs. Codex reads other attachments
 from their saved paths in `INBOX_DATA_DIR/uploads`, where files are kept for follow-up turns.
 Inbox keeps these copies separately from conversation history, including after a conversation is deleted.
+The quota includes existing and in-flight attachments, with a 4 KiB minimum per file and per batch
+directory. When it fills up, text messages still work. To reclaim space, stop the server and remove
+unneeded `batch-*` directories under `INBOX_DATA_DIR/uploads` before restarting. Threads that
+refer to those files will lose access to their stored copies. Use one server instance per data directory.

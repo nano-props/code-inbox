@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref } from 'vue'
-import { Folder, MoreHorizontal, Plus, X } from '@lucide/vue'
+import { ArrowDownToLine, ArrowUpToLine, Folder, MoreHorizontal, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -16,6 +16,7 @@ import {
   DropdownMenuRoot,
   DropdownMenuTrigger,
 } from 'reka-ui'
+import type { WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { useInbox } from '../stores/inbox.ts'
 
 function folderName(path: string) {
@@ -32,8 +33,8 @@ export const WorkspaceNavigation = defineComponent({
     const path = ref('')
     const error = ref<Error | null>(null)
     const saving = ref(false)
-    const closing = ref(false)
-    const closeError = ref<Error | null>(null)
+    const changing = ref(false)
+    const rowError = ref<Error | null>(null)
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -86,22 +87,34 @@ export const WorkspaceNavigation = defineComponent({
       }
     }
 
-    async function close(id: string, index: number) {
-      if (closing.value || saving.value) return
-      closing.value = true
-      closeError.value = null
+    async function changeWorkspace(action: () => Promise<void>) {
+      if (changing.value || saving.value) return false
+      changing.value = true
+      rowError.value = null
       try {
-        await inbox.closeWorkspace(id)
+        await action()
+        return true
       } catch (cause) {
-        closeError.value = asError(cause)
-        return
+        rowError.value = asError(cause)
+        return false
       } finally {
-        closing.value = false
+        changing.value = false
       }
+    }
+
+    async function close(id: string, index: number) {
+      if (!await changeWorkspace(() => inbox.closeWorkspace(id))) return
       await nextTick()
       const rows = list.value?.querySelectorAll<HTMLButtonElement>('.workspace-row')
       const next = rows?.[index] ?? rows?.[index - 1] ?? addButton.value
       next?.focus()
+    }
+
+    async function move(id: string, edge: WorkspaceOrderEdge) {
+      if (!await changeWorkspace(() => inbox.moveWorkspace(id, edge))) return
+      await nextTick()
+      const index = inbox.workspaces.findIndex((workspace) => workspace.id === id)
+      list.value?.querySelectorAll<HTMLButtonElement>('.workspace-menu-trigger')[index]?.focus()
     }
 
     return () => (
@@ -116,7 +129,7 @@ export const WorkspaceNavigation = defineComponent({
                 type="button"
                 aria-label={t('addWorkspace')}
                 title={t('addWorkspace')}
-                disabled={closing.value}
+                disabled={changing.value}
               >
                 <Plus size={16} />
               </button>
@@ -194,14 +207,24 @@ export const WorkspaceNavigation = defineComponent({
                     class="icon-button workspace-menu-trigger"
                     type="button"
                     aria-label={t('workspaceActions', { name: folderName(workspace.path) })}
-                    disabled={closing.value || saving.value}
+                    disabled={saving.value}
                   >
                     <MoreHorizontal size={16} aria-hidden="true" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuPortal>
                   <DropdownMenuContent class="sidebar-action-menu" align="end" sideOffset={4}>
-                    <DropdownMenuItem class="sidebar-action-item danger" onSelect={() => void close(workspace.id, index)}>
+                    <DropdownMenuItem class="sidebar-action-item" disabled={changing.value || index === 0}
+                      onSelect={() => void move(workspace.id, 'first')}>
+                      <ArrowUpToLine size={15} aria-hidden="true" /> {t('moveWorkspaceFirst')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem class="sidebar-action-item"
+                      disabled={changing.value || index === inbox.workspaces.length - 1}
+                      onSelect={() => void move(workspace.id, 'last')}>
+                      <ArrowDownToLine size={15} aria-hidden="true" /> {t('moveWorkspaceLast')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem class="sidebar-action-item danger" disabled={changing.value}
+                      onSelect={() => void close(workspace.id, index)}>
                       <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -210,7 +233,7 @@ export const WorkspaceNavigation = defineComponent({
             </li>
           ))}
         </ul>
-        {closeError.value && <p class="sidebar-action-error" role="alert">{displayError(closeError.value)}</p>}
+        {rowError.value && <p class="sidebar-action-error" role="alert">{displayError(rowError.value)}</p>}
       </nav>
     )
   },

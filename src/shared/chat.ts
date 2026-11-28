@@ -16,20 +16,54 @@ export interface Message {
   streaming?: boolean
 }
 
+export type ActivityStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
+
+export type ActivityItem = { id: string } & (
+  { kind: 'summary'; sections: string[] }
+  | {
+    kind: 'read' | 'list' | 'search' | 'command' | 'files' | 'tool' | 'webSearch' | 'agent'
+    status: ActivityStatus
+    label?: string
+  }
+)
+
+export interface PlanStep {
+  step: string
+  status: 'pending' | 'inProgress' | 'completed'
+}
+
+export interface TurnActivity {
+  items: ActivityItem[]
+  plan?: { explanation?: string; steps: PlanStep[] }
+}
+
 export interface Turn {
   id: string
   status: 'inProgress' | 'completed' | 'interrupted' | 'failed'
+  startedAt?: number
   messages: Message[]
+  activity?: TurnActivity
   error?: string
 }
 
-export interface Approval {
-  id: string
-  kind: 'runCommand' | 'changeFiles'
-  title: string
-  reason?: string
-  command?: string
+export interface FileChange {
+  path: string
+  kind: 'add' | 'update' | 'delete'
+  movePath?: string
 }
+
+export type Approval = {
+  id: string
+  reason?: string
+} & ({
+  kind: 'runCommand'
+  command?: string
+  cwd?: string
+} | {
+  kind: 'changeFiles'
+  grantRoot?: string
+  changes?: FileChange[]
+})
 
 export interface LiveThread {
   revision: number
@@ -51,3 +85,5 @@ export interface WorkspaceCatalog {
   workspaces: Workspace[]
   defaultId: string | null
 }
+
+export type WorkspaceOrderEdge = 'first' | 'last'

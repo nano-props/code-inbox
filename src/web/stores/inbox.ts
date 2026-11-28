@@ -1,15 +1,25 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
-import type { LiveThread, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog } from '../../shared/chat.ts'
+import type { LiveThread, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { attachmentLimitError, attachmentName } from '../../shared/attachments.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import { asError, t } from '../i18n/index.ts'
+import { mergeLatest } from './history.ts'
+import type { HistoryWindow } from './history.ts'
 import { preference, remember } from './preferences.ts'
 
 export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
 const workspaceKey = 'codex-inbox.workspace'
+const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
+
+interface Draft {
+  text: string
+  files: File[]
+}
+
+const emptyDraft: Draft = { text: '', files: [] }
 
 function inboxLocation(
   workspaceId: string,
@@ -38,12 +48,22 @@ export const useInbox = defineStore('inbox', () => {
   const threadCursor = ref<string | null>(null)
   const selectedId = ref<string | null>(null)
   const selected = ref<Thread>()
-  const turns = ref<Turn[]>([])
-  const turnCursor = ref<string | null>(null)
+  const history = shallowRef<HistoryWindow>({ turns: [], nextCursor: null })
+  const turns = computed(() => history.value.turns)
+  const turnCursor = computed(() => history.value.nextCursor)
   const live = ref<LiveThread>({ approvals: [], revision: 0 })
-  const draft = ref('')
-  const draftFiles = shallowRef<File[]>([])
-  const pending = ref<{ version: number; text: string; attachments: string[]; previousTurnId?: string }>()
+  const drafts = shallowReactive(new Map<string, Draft>())
+  const currentDraftKey = computed(() => draftKey(activeWorkspaceId.value, selectedId.value))
+  const currentDraft = computed(() => drafts.get(currentDraftKey.value) ?? emptyDraft)
+  const draft = computed({
+    get: () => currentDraft.value.text,
+    set: (text: string) => {
+      if (!draftSending.value) saveDraft(currentDraftKey.value, { ...currentDraft.value, text })
+    },
+  })
+  const draftFiles = computed(() => currentDraft.value.files)
+  const pending = ref<{ key: string; version: number; text: string; attachments: string[]; previousTurnId?: string }>()
+  const draftSending = computed(() => pending.value?.key === currentDraftKey.value)
   const navigation = ref(0)
   const pendingMessage = computed(() => pending.value?.version === navigation.value ? pending.value : undefined)
   const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
@@ -55,19 +75,29 @@ export const useInbox = defineStore('inbox', () => {
   let listTimer: ReturnType<typeof setTimeout> | undefined
   let pageCount = 1
   let listRequest = 0
+  let historyRequest = 0
   let lifecycle = 0
 
   const active = computed(() => live.value.turn?.status === 'inProgress')
   const canSend = computed(() => Boolean(activeWorkspaceId.value && !showArchived.value && !sending.value
     && !active.value && !loading.value && (draft.value.trim() || draftFiles.value.length)))
   const allTurns = computed(() => byId([...turns.value, ...(live.value.turn ? [live.value.turn] : [])]))
-  const messages = computed(() => allTurns.value.flatMap((turn) => turn.messages).filter((message) => message.text || message.attachments?.length))
   const threadTitle = computed(() => (
     selected.value ? titleFor(selected.value) : t(showArchived.value ? 'archivedConversations' : 'newConversation')
   ))
 
-  function acceptLive(state: LiveThread) {
-    if (state.revision >= live.value.revision) live.value = state
+  function saveDraft(key: string, value: Draft) {
+    if (value.text || value.files.length) drafts.set(key, value)
+    else drafts.delete(key)
+  }
+
+  function acceptLive(state: LiveThread, rememberPrevious = true) {
+    if (state.revision < live.value.revision) return
+    const previous = live.value.turn
+    if (rememberPrevious && previous && previous.status !== 'inProgress' && state.turn && previous.id !== state.turn.id) {
+      history.value = { ...history.value, turns: byId([...turns.value, previous]) }
+    }
+    live.value = state
   }
 
   async function refreshList() {
@@ -93,35 +123,16 @@ export const useInbox = defineStore('inbox', () => {
     listTimer = setTimeout(() => void refreshList().catch((cause) => (error.value = asError(cause))), 350)
   }
 
-  async function openThread(id: string | null) {
-    const version = ++navigation.value
+  function openThread(id: string | null) {
+    ++navigation.value
     selectedId.value = id
     selected.value = threads.value.find((thread) => thread.id === id)
     live.value = { approvals: [], revision: 0 }
-    turns.value = []
-    turnCursor.value = null
-    draft.value = ''
-    draftFiles.value = []
+    history.value = { turns: [], nextCursor: null }
     error.value = null
     loading.value = Boolean(id)
     loadingOlder.value = false
-    if (!id) return
-    try {
-      const history = await api.history(activeWorkspaceId.value, id)
-      if (version !== navigation.value) return
-      if (history.archived !== showArchived.value) {
-        goTo(activeWorkspaceId.value, id, true, history.archived)
-        return
-      }
-      selected.value = history.thread
-      turns.value = history.turns.reverse()
-      turnCursor.value = history.nextCursor
-      acceptLive(history.live)
-    } catch (cause) {
-      if (version === navigation.value) error.value = asError(cause)
-    } finally {
-      if (version === navigation.value) loading.value = false
-    }
+    if (id) void refreshCurrent()
   }
 
   function goTo(workspaceId: string, threadId: string | null, replace = false, archived = showArchived.value) {
@@ -215,6 +226,10 @@ export const useInbox = defineStore('inbox', () => {
   function updateCatalog(catalog: WorkspaceCatalog) {
     workspaces.value = catalog.workspaces
     currentCatalog = catalog
+    const open = new Set(catalog.workspaces.map((entry) => entry.id))
+    for (const key of drafts.keys()) {
+      if (!open.has(key.slice(0, key.indexOf('/')))) drafts.delete(key)
+    }
   }
 
   async function closeWorkspace(id: string) {
@@ -233,6 +248,12 @@ export const useInbox = defineStore('inbox', () => {
     goTo(next?.id ?? catalog.defaultId ?? '', null, true)
   }
 
+  async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
+    const run = lifecycle
+    const catalog = await api.moveWorkspace(id, edge)
+    if (run === lifecycle) updateCatalog(catalog)
+  }
+
   async function loadEarlier() {
     const id = selectedId.value
     const cursor = turnCursor.value
@@ -241,9 +262,11 @@ export const useInbox = defineStore('inbox', () => {
     loadingOlder.value = true
     try {
       const earlier = await api.history(activeWorkspaceId.value, id, cursor)
-      if (version !== navigation.value) return
-      turns.value = byId([...earlier.turns.reverse(), ...turns.value])
-      turnCursor.value = earlier.nextCursor
+      if (version !== navigation.value || cursor !== turnCursor.value) return
+      history.value = {
+        turns: byId([...earlier.turns.toReversed(), ...turns.value]),
+        nextCursor: earlier.nextCursor,
+      }
     } catch (cause) {
       if (version === navigation.value) error.value = asError(cause)
     } finally {
@@ -252,33 +275,35 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function attachFiles(files: readonly File[]) {
-    if (!files.length || !activeWorkspaceId.value || showArchived.value || sending.value) return
+    if (!files.length || !activeWorkspaceId.value || showArchived.value || draftSending.value) return
     const next = [...draftFiles.value, ...files]
     const limit = attachmentLimitError(next)
     if (limit) {
       error.value = new AppError(limit)
       return
     }
-    draftFiles.value = next
+    saveDraft(currentDraftKey.value, { ...currentDraft.value, files: next })
     error.value = null
   }
 
   function removeAttachment(index: number) {
-    draftFiles.value = draftFiles.value.filter((_, position) => position !== index)
+    if (draftSending.value) return
+    saveDraft(currentDraftKey.value, { ...currentDraft.value, files: draftFiles.value.filter((_, position) => position !== index) })
   }
 
   async function send() {
     if (!canSend.value) return
-    const text = draft.value.trim()
-    const files = draftFiles.value
+    const original = currentDraft.value
+    const key = currentDraftKey.value
+    const text = original.text.trim()
+    const files = original.files
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
     const version = navigation.value
     const run = lifecycle
     sending.value = true
-    pending.value = { version, text, attachments: files.map((file) => attachmentName(file.name)), previousTurnId: live.value.turn?.id }
-    draft.value = ''
-    draftFiles.value = []
+    pending.value = { key, version, text, attachments: files.map((file) => attachmentName(file.name)), previousTurnId: live.value.turn?.id }
+    drafts.delete(key)
     error.value = null
     try {
       const result = await api.send(workspaceId, text, id ?? undefined, files)
@@ -286,6 +311,7 @@ export const useInbox = defineStore('inbox', () => {
       if (
         !id &&
         workspaceId === activeWorkspaceId.value &&
+        !showArchived.value &&
         !threads.value.some((thread) => thread.id === result.thread.id)
       ) {
         threads.value = [result.thread, ...threads.value]
@@ -297,17 +323,13 @@ export const useInbox = defineStore('inbox', () => {
           goTo(workspaceId, result.thread.id, true)
         }
         acceptLive(result.live)
-        // A later reply may finish between the POST response and the stream reconnect.
-        void refreshCurrent(result.thread.id, version).catch((cause) => {
-          if (version === navigation.value) error.value = asError(cause)
-        })
+        void refreshCurrent()
       }
       if (workspaceId === activeWorkspaceId.value) syncList()
     } catch (cause) {
-      if (version === navigation.value) {
-        if (!draft.value) draft.value = text
-        draftFiles.value = files
-        error.value = asError(cause)
+      if (run === lifecycle && workspaces.value.some((entry) => entry.id === workspaceId)) {
+        saveDraft(key, original)
+        if (currentDraftKey.value === key) error.value = asError(cause)
       }
     } finally {
       if (run === lifecycle) {
@@ -317,18 +339,32 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  async function refreshCurrent(id: string, version = navigation.value) {
-    const result = await api.history(activeWorkspaceId.value, id)
-    if (version !== navigation.value || id !== selectedId.value) return
-    if (result.archived !== showArchived.value) {
-      goTo(activeWorkspaceId.value, id, true, result.archived)
-      return
+  async function refreshCurrent() {
+    const id = selectedId.value
+    if (!id) return
+    const version = navigation.value
+    const request = ++historyRequest
+    const revision = live.value.revision
+    const isCurrent = () => version === navigation.value && request === historyRequest && id === selectedId.value
+    try {
+      const result = await api.history(activeWorkspaceId.value, id)
+      if (!isCurrent()) return
+      if (result.archived !== showArchived.value) {
+        goTo(activeWorkspaceId.value, id, true, result.archived)
+        return
+      }
+      history.value = mergeLatest(
+        history.value,
+        { turns: result.turns.toReversed(), nextCursor: result.nextCursor },
+        live.value.revision > revision || live.value.revision > result.live.revision,
+      )
+      selected.value = result.thread
+      acceptLive(result.live, false)
+    } catch (cause) {
+      if (isCurrent()) error.value = asError(cause)
+    } finally {
+      if (isCurrent()) loading.value = false
     }
-    selected.value = result.thread
-    turns.value = byId([...turns.value, ...result.turns.reverse()])
-    // Keep the earlier cursor when the user has already paged back.
-    if (!turnCursor.value && turns.value.length <= result.turns.length) turnCursor.value = result.nextCursor
-    acceptLive(result.live)
   }
 
   function connect(workspaceId: string) {
@@ -336,20 +372,16 @@ export const useInbox = defineStore('inbox', () => {
     events = undefined
     connection.value = 'connecting'
     if (!workspaceId) return
-    let initialConnection = true
+    let opened = false
     const stream = api.events(workspaceId)
     events = stream
     stream.onopen = () => {
       if (stream !== events) return
       connection.value = 'online'
-      if (initialConnection) {
-        initialConnection = false
-      } else {
-        live.value = { ...live.value, revision: 0 }
-        void refreshList().catch((cause) => (error.value = asError(cause)))
-        const id = selectedId.value
-        if (id) void refreshCurrent(id).catch((cause) => (error.value = asError(cause)))
-      }
+      if (opened) live.value = { approvals: [], revision: 0 }
+      opened = true
+      syncList()
+      void refreshCurrent()
     }
     stream.onerror = () => {
       if (stream !== events) return
@@ -368,10 +400,10 @@ export const useInbox = defineStore('inbox', () => {
     stream.onmessage = (event) => {
       if (stream !== events) return
       const payload: { threadId: string; live: LiveThread } = JSON.parse(event.data)
-      if (payload.threadId === selectedId.value) {
+      if (payload.threadId === selectedId.value && payload.live.revision >= live.value.revision) {
         const previous = live.value.turn
-        if (previous && previous.id !== payload.live.turn?.id) turns.value = byId([...turns.value, previous])
         acceptLive(payload.live)
+        if (previous?.status === 'inProgress' && previous.id !== payload.live.turn?.id) void refreshCurrent()
       }
       if (payload.live.turn?.status !== 'inProgress') syncList()
     }
@@ -383,6 +415,7 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function applyThreadChange(id: string, action: ThreadAction) {
+    if (action === 'delete') drafts.delete(draftKey(activeWorkspaceId.value, id))
     const movesOutOfView = action === (showArchived.value ? 'unarchive' : 'archive')
     if (action === 'delete' || movesOutOfView) {
       ++listRequest
@@ -396,7 +429,9 @@ export const useInbox = defineStore('inbox', () => {
     const workspaceId = activeWorkspaceId.value
     const run = lifecycle
     await api.changeThread(workspaceId, id, action)
-    if (run === lifecycle && activeWorkspaceId.value === workspaceId) applyThreadChange(id, action)
+    if (run !== lifecycle) return
+    if (activeWorkspaceId.value === workspaceId) applyThreadChange(id, action)
+    else if (action === 'delete') drafts.delete(draftKey(workspaceId, id))
   }
 
   async function act(action: () => Promise<unknown>) {
@@ -440,17 +475,15 @@ export const useInbox = defineStore('inbox', () => {
     showArchived.value = false
     selectedId.value = null
     selected.value = undefined
-    turns.value = []
+    history.value = { turns: [], nextCursor: null }
     live.value = { approvals: [], revision: 0 }
-    draft.value = ''
-    draftFiles.value = []
+    drafts.clear()
     pending.value = undefined
     sending.value = false
     loading.value = false
     loadingOlder.value = false
     error.value = null
     threadCursor.value = null
-    turnCursor.value = null
     connection.value = 'connecting'
   }
 
@@ -489,6 +522,7 @@ export const useInbox = defineStore('inbox', () => {
     activeWorkspaceId,
     addWorkspace,
     closeWorkspace,
+    moveWorkspace,
     switchWorkspace,
     threads,
     showArchived,
@@ -502,6 +536,7 @@ export const useInbox = defineStore('inbox', () => {
     live,
     draft,
     draftFiles,
+    draftSending,
     attachFiles,
     removeAttachment,
     canSend,
@@ -514,7 +549,7 @@ export const useInbox = defineStore('inbox', () => {
     loadingOlder,
     pendingMessage,
     active,
-    messages,
+    allTurns,
     threadTitle,
     start,
     stop,

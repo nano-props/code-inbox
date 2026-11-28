@@ -3,8 +3,8 @@ import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowUp, CircleAlert, Paperclip, Square, X } from '@lucide/vue'
 import { attachmentName } from '../../shared/attachments.ts'
 import { useInbox } from '../stores/inbox.ts'
+import { ApprovalCard } from './ApprovalCard.tsx'
 import { AttachmentChips } from './AttachmentChips.tsx'
-import { ScrollArea } from './ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
   setup() {
@@ -42,23 +42,7 @@ export const ChatComposer = defineComponent({
     return () => (
       <div class="composer-zone">
         {inbox.live.approvals.map((approval) => (
-          <div class="approval" key={approval.id}>
-            <strong>{approval.kind ? t(approval.kind) : approval.title}</strong>
-            {approval.reason && <p>{approval.reason}</p>}
-            {approval.command && (
-              <ScrollArea orientation="horizontal">
-                <pre>{approval.command}</pre>
-              </ScrollArea>
-            )}
-            <div class="approval-actions">
-              <button class="quiet-button" onClick={() => void inbox.decide(approval.id, false)}>
-                {t('decline')}
-              </button>
-              <button class="small-primary" onClick={() => void inbox.decide(approval.id, true)}>
-                {t('allowOnce')}
-              </button>
-            </div>
-          </div>
+          <ApprovalCard key={approval.id} approval={approval} onDecide={(accept) => void inbox.decide(approval.id, accept)} />
         ))}
         {inbox.error && (
           <div class="error" role="alert">
@@ -75,7 +59,7 @@ export const ChatComposer = defineComponent({
           onDragover={(event) => {
             if (!event.dataTransfer?.types.includes('Files')) return
             event.preventDefault()
-            event.dataTransfer.dropEffect = inbox.sending ? 'none' : 'copy'
+            event.dataTransfer.dropEffect = inbox.draftSending ? 'none' : 'copy'
           }}
           onDrop={(event) => {
             if (!event.dataTransfer?.files.length) return
@@ -106,6 +90,7 @@ export const ChatComposer = defineComponent({
             rows={1}
             enterkeyhint="send"
             maxlength={32000}
+            readonly={inbox.draftSending}
             aria-label={t('messageCodex')}
             placeholder={t('messagePlaceholder')}
             value={inbox.draft}
@@ -128,7 +113,7 @@ export const ChatComposer = defineComponent({
               class="icon-button attach-button"
               aria-label={t('attachFiles')}
               title={t('attachFiles')}
-              disabled={inbox.sending}
+              disabled={inbox.draftSending}
               onClick={() => picker.value?.click()}
             >
               <Paperclip size={18} aria-hidden="true" />

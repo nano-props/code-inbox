@@ -1,9 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { attachmentName, maxAttachmentCount } from '../shared/attachments.ts'
+import { AppError } from '../shared/errors.ts'
 
 const attachmentMarker = '\n\nFiles attached by the user (Codex Inbox v1):\n'
 const attachmentPlaceholder = 'codex-inbox:attachments:v1'
+const batchName = /^batch-[a-z\d]+$/i
+const batchOverhead = 4096
+const fileCost = (size: number) => Math.max(4096, size)
 
 export interface TextElement {
   byteRange: { start: number; end: number }
@@ -23,35 +27,74 @@ function imageExtension(bytes: Buffer) {
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return '.webp'
 }
 
-export async function prepareMessage(uploadDir: string, text: string, files: readonly File[]): Promise<PreparedMessage> {
-  if (!files.length) return { input: [{ type: 'text', text, text_elements: [] }] }
-
-  await mkdir(uploadDir, { recursive: true, mode: 0o700 })
-  const batchDir = await mkdtemp(join(uploadDir, 'batch-'))
-  const discard = () => rm(batchDir, { recursive: true, force: true })
-  try {
-    const attachments: { name: string; path: string }[] = []
-    const images: MessageInput[] = []
-    for (const [index, file] of files.entries()) {
-      const name = attachmentName(file.name)
-      const bytes = Buffer.from(await file.arrayBuffer())
-      const image = imageExtension(bytes)
-      const extension = extname(name)
-      const path = join(batchDir, `${index + 1}${image ?? (/^\.[a-z\d]{1,12}$/i.test(extension) ? extension : '')}`)
-      await writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
-      attachments.push({ name, path })
-      if (image) images.push({ type: 'localImage', path })
-    }
-    const message = text + attachmentMarker + JSON.stringify(attachments)
-    const textElement = {
-      byteRange: { start: Buffer.byteLength(text), end: Buffer.byteLength(message) },
-      placeholder: attachmentPlaceholder,
-    }
-    return { input: [{ type: 'text', text: message, text_elements: [textElement] }, ...images], discard }
-  } catch (error) {
-    await discard().catch(() => {})
+export async function openAttachmentStore(uploadDir: string, capacity: number) {
+  const directories = await readdir(uploadDir, { withFileTypes: true }).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []
     throw error
+  })
+  let used = 0
+  for (const directory of directories) {
+    if (!directory.isDirectory() || !batchName.test(directory.name)) continue
+    used += batchOverhead
+    const path = join(uploadDir, directory.name)
+    for (const file of await readdir(path, { withFileTypes: true })) {
+      if (file.isFile()) used += fileCost((await stat(join(path, file.name))).size)
+    }
   }
+
+  async function removeBatch(path: string, cost: number) {
+    await rm(path, { recursive: true, force: true })
+    used -= cost
+  }
+
+  async function prepare(text: string, files: readonly File[]): Promise<PreparedMessage> {
+    if (!files.length) return { input: [{ type: 'text', text, text_elements: [] }] }
+
+    const cost = batchOverhead + files.reduce((total, file) => total + fileCost(file.size), 0)
+    if (cost > capacity - used) throw new AppError('attachmentStorageFull', 507)
+    // Reserve space before yielding so concurrent uploads share the same quota.
+    used += cost
+    let batchDir: string | undefined
+    try {
+      await mkdir(uploadDir, { recursive: true, mode: 0o700 })
+      const directory = await mkdtemp(join(uploadDir, 'batch-'))
+      batchDir = directory
+      const input = await writeBatch(directory, text, files)
+      let removal: Promise<void> | undefined
+      return { input, discard: () => removal ??= removeBatch(directory, cost) }
+    } catch (error) {
+      if (batchDir) await removeBatch(batchDir, cost).catch(() => {})
+      else used -= cost
+      if (error instanceof Error && 'code' in error && (error.code === 'ENOSPC' || error.code === 'EDQUOT')) {
+        throw new AppError('attachmentStorageFull', 507)
+      }
+      throw error
+    }
+  }
+  return { directory: uploadDir, prepare }
+}
+
+export type AttachmentStore = Awaited<ReturnType<typeof openAttachmentStore>>
+
+async function writeBatch(directory: string, text: string, files: readonly File[]): Promise<MessageInput[]> {
+  const attachments: { name: string; path: string }[] = []
+  const images: MessageInput[] = []
+  for (const [index, file] of files.entries()) {
+    const name = attachmentName(file.name)
+    const bytes = Buffer.from(await file.arrayBuffer())
+    const image = imageExtension(bytes)
+    const extension = extname(name)
+    const path = join(directory, `${index + 1}${image ?? (/^\.[a-z\d]{1,12}$/i.test(extension) ? extension : '')}`)
+    await writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
+    attachments.push({ name, path })
+    if (image) images.push({ type: 'localImage', path })
+  }
+  const message = text + attachmentMarker + JSON.stringify(attachments)
+  const textElement = {
+    byteRange: { start: Buffer.byteLength(text), end: Buffer.byteLength(message) },
+    placeholder: attachmentPlaceholder,
+  }
+  return [{ type: 'text', text: message, text_elements: [textElement] }, ...images]
 }
 
 function parseAttachments(json: string): { name: string; path: string }[] | undefined {
@@ -64,7 +107,7 @@ function parseAttachments(json: string): { name: string; path: string }[] | unde
 }
 
 function isInboxFile(path: string, uploadDir: string) {
-  return dirname(dirname(path)) === uploadDir && /^batch-[a-z\d]+$/i.test(basename(dirname(path)))
+  return dirname(dirname(path)) === uploadDir && batchName.test(basename(dirname(path)))
     && /^\d+(?:\.[a-z\d]+)?$/i.test(basename(path))
 }
 

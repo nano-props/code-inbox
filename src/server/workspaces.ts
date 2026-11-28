@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import type { Workspace } from '../shared/chat.ts'
+import type { Workspace, WorkspaceOrderEdge } from '../shared/chat.ts'
 
 export async function workspacePath(input: string) {
   const expanded = input.startsWith('~/') ? join(homedir(), input.slice(2)) : input
@@ -68,6 +68,20 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     })
   }
 
+  function move(id: string, edge: WorkspaceOrderEdge) {
+    return enqueue(async () => {
+      const index = entries.findIndex((entry) => entry.id === id)
+      if (index === -1) return false
+      if (index === (edge === 'first' ? 0 : entries.length - 1)) return true
+      const next = [...entries]
+      const [entry] = next.splice(index, 1)
+      if (edge === 'first') next.unshift(entry)
+      else next.push(entry)
+      await save(next)
+      return true
+    })
+  }
+
   function defaultWorkspace() {
     return (pinInitial ? entries.find((entry) => entry.path === initialPath) : undefined) ?? entries[0]
   }
@@ -78,5 +92,6 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace()),
     add,
     remove,
+    move,
   }
 }

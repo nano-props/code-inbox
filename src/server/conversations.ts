@@ -1,21 +1,23 @@
-import type { Approval, LiveThread, Message, Page, Thread, ThreadAction, Turn } from '../shared/chat.ts'
+import type { Approval, FileChange, LiveThread, Message, Page, PlanStep, Thread, ThreadAction, Turn, TurnActivity } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import { attachmentName } from '../shared/attachments.ts'
-import { messagePreview, prepareMessage, readAttachmentText } from './attachments.ts'
-import type { TextElement } from './attachments.ts'
+import { activityFromItems, appendSummary, mergeActivity, readActivityItem } from './activity.ts'
+import type { CodexActivityItem } from './activity.ts'
+import { messagePreview, readAttachmentText } from './attachments.ts'
+import type { AttachmentStore, TextElement } from './attachments.ts'
 import { CodexRequestError } from './codex.ts'
 import type { Codex } from './codex.ts'
 
-interface CodexItem {
-  id: string
-  type: string
+interface CodexItem extends CodexActivityItem {
   text?: string
   content?: { type: string; text?: string; text_elements?: TextElement[] }[]
+  changes?: { path: string; kind: { type: FileChange['kind']; move_path?: string | null } }[]
 }
 
 interface CodexTurn {
   id: string
   status: Turn['status']
+  startedAt?: number | null
   items: CodexItem[]
   error?: { message: string } | null
 }
@@ -46,16 +48,20 @@ function chatTurn(turn: CodexTurn, uploadDir: string): Turn {
   return {
     id: turn.id,
     status: turn.status,
+    startedAt: turn.startedAt == null ? undefined : turn.startedAt * 1000,
     messages: turn.items.flatMap((item) => chatMessage(item, uploadDir) ?? []),
+    activity: activityFromItems(turn.items, turn.status === 'inProgress' ? 'inProgress' : 'completed'),
     error: turn.error?.message,
   }
 }
 
-export function conversations(codex: Codex, uploadDir: string) {
+export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'reply'>, attachments: AttachmentStore) {
+  const uploadDir = attachments.directory
   const runtimes = new Map<string, LiveThread>()
   const subscribers = new Set<(threadId: string) => void>()
   const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
-  const approvals = new Map<string, { id: string | number; threadId: string }>()
+  const approvals = new Map<string, { id: string | number; threadId: string; itemId: string }>()
+  const fileChanges = new Map<string, Map<string, FileChange[]>>()
   const starting = new Set<string>()
   const changing = new Set<string>()
   // The first turn can be live before Codex exposes it through stored history.
@@ -68,11 +74,6 @@ export function conversations(codex: Codex, uploadDir: string) {
     ['thread/unarchived', 'unarchive'],
     ['thread/deleted', 'delete'],
   ])
-  const supportedApprovals = new Map<string, Pick<Approval, 'kind' | 'title'>>([
-    ['item/commandExecution/requestApproval', { kind: 'runCommand', title: 'Run a command' }],
-    ['item/fileChange/requestApproval', { kind: 'changeFiles', title: 'Change files' }],
-  ])
-
   function live(threadId: string): LiveThread {
     return runtimes.get(threadId) ?? { approvals: [], revision: 0 }
   }
@@ -96,11 +97,48 @@ export function conversations(codex: Codex, uploadDir: string) {
     update(threadId, { ...state, turn: { ...turn, messages } })
   }
 
+  function updateActivity(threadId: string, turnId: string, change: (activity?: TurnActivity) => TurnActivity | undefined) {
+    const state = live(threadId)
+    const turn = state.turn
+    if (!turn || turn.id !== turnId || turn.status !== 'inProgress') return
+    const activity = change(turn.activity)
+    if (activity !== turn.activity) update(threadId, { ...state, turn: { ...turn, activity } })
+  }
+
+  function updateItemActivity(threadId: string, turnId: string, item: CodexItem, completed: boolean) {
+    const entry = readActivityItem(item, completed ? 'completed' : 'inProgress')
+    if (entry) updateActivity(threadId, turnId, (activity) => mergeActivity(activity, { items: [entry] }))
+  }
+
   function removeApproval(threadId: string, requestId: string | number) {
     const key = JSON.stringify(requestId)
     approvals.delete(key)
     const state = live(threadId)
     update(threadId, { ...state, approvals: state.approvals.filter((item) => item.id !== key) })
+  }
+
+  function rememberFileChange(threadId: string, item: CodexItem) {
+    if (item.type !== 'fileChange' || !item.changes?.length) return
+    const changes = item.changes.map(({ path, kind }) => ({
+      path, kind: kind.type, movePath: kind.move_path ?? undefined,
+    }))
+    let items = fileChanges.get(threadId)
+    if (!items) {
+      items = new Map()
+      fileChanges.set(threadId, items)
+    }
+    items.set(item.id, changes)
+    const state = live(threadId)
+    if (state.approvals.some((approval) => approvals.get(approval.id)?.itemId === item.id)) {
+      update(threadId, {
+        ...state,
+        approvals: state.approvals.map((approval) =>
+          approval.kind === 'changeFiles' && approvals.get(approval.id)?.itemId === item.id
+            ? { ...approval, changes }
+            : approval,
+        ),
+      })
+    }
   }
 
   codex.listeners.add(({ method, params, id }) => {
@@ -111,18 +149,30 @@ export function conversations(codex: Codex, uploadDir: string) {
       item: CodexItem
       itemId: string
       delta: string
+      summaryIndex: number
+      plan: PlanStep[]
+      explanation?: string | null
       requestId: number | string
-      reason?: string
-      command?: string
+      reason?: string | null
+      command?: string | null
+      cwd?: string | null
+      grantRoot?: string | null
     } | undefined
     const threadId = event?.threadId
     if (id !== undefined && method) {
-      const action = supportedApprovals.get(method)
-      if (action && threadId && managed.has(threadId) && event) {
+      const command = method === 'item/commandExecution/requestApproval'
+      const fileChange = method === 'item/fileChange/requestApproval'
+      if ((command || fileChange) && event && threadId && managed.has(threadId)) {
         const key = JSON.stringify(id)
         const state = live(threadId)
-        const approval: Approval = { id: key, ...action, reason: event.reason, command: event.command }
-        approvals.set(key, { id, threadId })
+        const common = { id: key, reason: event.reason ?? undefined }
+        const approval: Approval = command
+          ? { ...common, kind: 'runCommand', command: event.command ?? undefined, cwd: event.cwd ?? undefined }
+          : {
+            ...common, kind: 'changeFiles', grantRoot: event.grantRoot ?? undefined,
+            changes: fileChanges.get(threadId)?.get(event.itemId),
+          }
+        approvals.set(key, { id, threadId, itemId: event.itemId })
         update(threadId, { ...state, approvals: [...state.approvals, approval] })
       } else {
         codex.reply({ id, error: { code: -32601, message: 'This request is unavailable in codex-inbox' } })
@@ -135,6 +185,7 @@ export function conversations(codex: Codex, uploadDir: string) {
       if (change !== 'unarchive') {
         for (const approval of live(threadId).approvals) approvals.delete(approval.id)
         runtimes.delete(threadId)
+        fileChanges.delete(threadId)
         freshThreads.delete(threadId)
         managed.delete(threadId)
       }
@@ -148,14 +199,17 @@ export function conversations(codex: Codex, uploadDir: string) {
         break
       case 'turn/completed': {
         freshThreads.delete(threadId)
+        fileChanges.delete(threadId)
         const state = live(threadId)
         const turn = chatTurn(event.turn, uploadDir)
-        const messages = new Map(state.turn?.id === turn.id ? state.turn.messages.map((message) => [message.id, message]) : [])
+        const previous = state.turn?.id === turn.id ? state.turn : undefined
+        const messages = new Map(previous?.messages.map((message) => [message.id, message]))
         for (const message of turn.messages) messages.set(message.id, message)
         for (const approval of state.approvals) approvals.delete(approval.id)
         update(threadId, {
           turn: {
             ...turn,
+            activity: mergeActivity(previous?.activity, turn.activity),
             messages: Array.from(messages.values(), (message) =>
               message.streaming ? { ...message, streaming: false } : message,
             ),
@@ -164,11 +218,33 @@ export function conversations(codex: Codex, uploadDir: string) {
         })
         break
       }
+      case 'item/started':
+        rememberFileChange(threadId, event.item)
+        if (event.turnId) updateItemActivity(threadId, event.turnId, event.item, false)
+        break
       case 'item/completed': {
         const message = chatMessage(event.item, uploadDir)
         if (message && event.turnId) updateMessage(threadId, event.turnId, message)
+        if (event.turnId) updateItemActivity(threadId, event.turnId, event.item, true)
+        fileChanges.get(threadId)?.delete(event.item.id)
         break
       }
+      case 'item/reasoning/summaryTextDelta':
+        if (event.turnId) {
+          updateActivity(threadId, event.turnId, (activity) => appendSummary(activity, event.itemId, event.summaryIndex, event.delta))
+        }
+        break
+      case 'turn/plan/updated':
+        if (event.turnId) {
+          updateActivity(threadId, event.turnId, (activity) => mergeActivity(activity, {
+            items: [],
+            plan: {
+              explanation: event.explanation?.slice(0, 2000),
+              steps: event.plan.slice(0, 20).map(({ step, status }) => ({ step: step.slice(0, 1000), status })),
+            },
+          }))
+        }
+        break
       case 'item/agentMessage/delta':
         if (event.turnId) {
           updateMessage(threadId, event.turnId, { id: event.itemId, role: 'assistant', text: event.delta }, true)
@@ -198,42 +274,43 @@ export function conversations(codex: Codex, uploadDir: string) {
   }
 
   async function send(workspace: string, threadId: string | undefined, text: string, files: readonly File[] = []) {
-    const resume = Boolean(threadId)
-    const thread = threadId
-      ? await read(workspace, threadId)
-      : (await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })).thread
-    threadId = thread.id
-    if (changing.has(threadId)) throw new AppError('threadChanging')
-    if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') {
-      throw new AppError('replyRunning', 502)
+    const existingThread = threadId ? await read(workspace, threadId) : undefined
+    if (existingThread) {
+      const id = existingThread.id
+      if (changing.has(id)) throw new AppError('threadChanging')
+      if (starting.has(id) || live(id).turn?.status === 'inProgress') throw new AppError('replyRunning', 502)
+      starting.add(id)
     }
 
-    const summary = threadSummary(thread, uploadDir)
-    if (!resume) {
-      summary.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
-      freshThreads.set(threadId, summary)
-    }
-    starting.add(threadId)
-    managed.set(threadId, workspace)
+    let thread = existingThread
+    let discard: (() => Promise<void>) | undefined
+    let turnRequested = false
     try {
-      if (resume) await codex.request('thread/resume', { ...options, cwd: workspace, threadId, excludeTurns: true })
-      const { input, discard } = await prepareMessage(uploadDir, text, files)
-      const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
-        threadId,
-        input,
-      }).catch(async (error: unknown) => {
-        // A timeout or transport failure may occur after Codex accepted the turn.
-        if (error instanceof CodexRequestError) await discard?.().catch(() => {})
-        throw error
-      })
-      const existing = live(threadId)
-      if (existing.turn?.id !== turn.id) update(threadId, { ...existing, turn: chatTurn(turn, uploadDir) })
-      return { thread: summary, live: live(threadId) }
+      const prepared = await attachments.prepare(text, files)
+      discard = prepared.discard
+      if (thread) {
+        managed.set(thread.id, workspace)
+        await codex.request('thread/resume', { ...options, cwd: workspace, threadId: thread.id, excludeTurns: true })
+      } else {
+        const started = await codex.request<{ thread: Thread }>('thread/start', { ...options, cwd: workspace })
+        thread = threadSummary(started.thread, uploadDir)
+        thread.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
+        freshThreads.set(thread.id, thread)
+        starting.add(thread.id)
+        managed.set(thread.id, workspace)
+      }
+      turnRequested = true
+      const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', { threadId: thread.id, input: prepared.input })
+      const state = live(thread.id)
+      if (state.turn?.id !== turn.id) update(thread.id, { ...state, turn: chatTurn(turn, uploadDir) })
+      return { thread, live: live(thread.id) }
     } catch (error) {
-      if (!resume) freshThreads.delete(threadId)
+      // A timeout or transport failure may occur after Codex accepted the turn.
+      if (!turnRequested || error instanceof CodexRequestError) await discard?.().catch(() => {})
+      if (thread && !existingThread) freshThreads.delete(thread.id)
       throw error
     } finally {
-      starting.delete(threadId)
+      if (thread) starting.delete(thread.id)
     }
   }
 

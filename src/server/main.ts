@@ -15,6 +15,7 @@ import { AppError } from '../shared/errors.ts'
 import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
 import { inboxAuth } from './auth.ts'
+import { openAttachmentStore } from './attachments.ts'
 import { conversations } from './conversations.ts'
 import { openWorkspaces, workspacePath } from './workspaces.ts'
 
@@ -24,10 +25,15 @@ const configuredPassword = process.env.INBOX_PASSWORD
 const password = configuredPassword || randomBytes(24).toString('base64url')
 const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
 const dataDir = resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.codex-inbox'))
+const attachmentStorageMiB = Number(process.env.INBOX_ATTACHMENT_STORAGE_MIB ?? '1024')
+const attachmentStorageBytes = attachmentStorageMiB * 1024 * 1024
 const attachmentRoute = '/api/messages/with-attachments'
 // Bun mounts an embedded directory under its basename in the compiled executable.
 const webRoot = resolve(import.meta.dirname, Bun.embeddedFiles.length ? 'web' : '../../dist/web')
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid INBOX_PORT')
+if (!Number.isInteger(attachmentStorageMiB) || attachmentStorageMiB < 1 || !Number.isSafeInteger(attachmentStorageBytes)) {
+  throw new Error('Invalid INBOX_ATTACHMENT_STORAGE_MIB')
+}
 
 const registry = await openWorkspaces(
   dataDir,
@@ -36,8 +42,9 @@ const registry = await openWorkspaces(
 )
 const app = new Hono()
 const auth = inboxAuth(password)
+const attachments = await openAttachmentStore(resolve(dataDir, 'uploads'), attachmentStorageBytes)
 const codex = startCodex(workspace)
-const chat = conversations(codex, resolve(dataDir, 'uploads'))
+const chat = conversations(codex, attachments)
 
 function requestWorkspace(c: Context) {
   const selected = registry.get(c.req.query('workspace'))
@@ -148,6 +155,13 @@ if (!shutdown.signal.aborted) {
   })
   app.post('/api/workspaces/:id/close', async (c) => {
     await registry.remove(c.req.param('id'))
+    return c.json(registry.catalog())
+  })
+  app.post('/api/workspaces/:id/move', async (c) => {
+    const body = await c.req.json().catch(() => null)
+    const edge = body?.edge
+    if (edge !== 'first' && edge !== 'last') throw new AppError('invalidWorkspaceOrder')
+    if (!await registry.move(c.req.param('id'), edge)) throw new AppError('workspaceNotFound', 404)
     return c.json(registry.catalog())
   })
   app.get('/api/threads', async (c) => c.json(await chat.list(
