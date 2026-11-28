@@ -3,11 +3,12 @@ import { defineComponent, nextTick, ref, watch } from 'vue'
 import { LoaderCircle, MessageCircle, Terminal } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
 import { MessageBody } from './MessageBody.tsx'
+import { ScrollArea } from './ScrollArea.tsx'
 
 export const ChatTranscript = defineComponent({
   setup() {
     const inbox = useInbox()
-    const transcript = ref<HTMLElement>()
+    const transcript = ref<HTMLDivElement | null>(null)
     const messageList = ref<HTMLElement>()
     let following = true
 
@@ -57,7 +58,12 @@ export const ChatTranscript = defineComponent({
     }
 
     return () => (
-      <div class="transcript" ref={transcript} onScroll={onScroll}>
+      <ScrollArea
+        class="transcript"
+        contentClass="transcript-content"
+        viewportRef={transcript}
+        viewportOnScroll={onScroll}
+      >
         {inbox.loading ? (
           <p class="loading" role="status">
             {t('loadingConversation')}
@@ -118,7 +124,7 @@ export const ChatTranscript = defineComponent({
             </div>
           </>
         )}
-      </div>
+      </ScrollArea>
     )
   },
 })

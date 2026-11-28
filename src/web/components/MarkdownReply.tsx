@@ -1,8 +1,9 @@
 import { defineComponent, h } from 'vue'
 import type { VNodeArrayChildren } from 'vue'
-import MarkdownRender, { setCustomComponents } from 'markstream-vue'
-import type { ImageNodeProps, LinkNodeProps } from 'markstream-vue'
+import MarkdownRender, { PreCodeNode, setCustomComponents, TableNode } from 'markstream-vue'
+import type { ImageNodeProps, LinkNodeProps, PreCodeNodeProps } from 'markstream-vue'
 import { usePreferences } from '../stores/preferences.ts'
+import { ScrollArea } from './ScrollArea.tsx'
 import 'markstream-vue/index.css'
 import './markdown-reply.css'
 
@@ -36,6 +37,16 @@ function renderLinkLabel(node: LinkLabelNode): VNodeArrayChildren[number] {
 }
 
 setCustomComponents(scope, {
+  code_block: (props: PreCodeNodeProps) => (
+    <ScrollArea class="markdown-code-scroll" orientation="horizontal">
+      <PreCodeNode node={props.node} loading={props.loading} />
+    </ScrollArea>
+  ),
+  table: (props: InstanceType<typeof TableNode>['$props']) => (
+    <ScrollArea class="markdown-table-scroll" orientation="horizontal">
+      <TableNode {...props} style={{ minWidth: `${props.node.header.cells.length * 6}rem` }} />
+    </ScrollArea>
+  ),
   image: ({ node }: Pick<ImageNodeProps, 'node'>) => <span>{node.alt}</span>,
   link: ({ node }: Pick<LinkNodeProps, 'node'>) => {
     const label = node.children.length ? node.children.map(renderLinkLabel) : node.text || node.href

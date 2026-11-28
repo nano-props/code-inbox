@@ -5,6 +5,7 @@ import { useAuth } from '../stores/auth.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
+import { ScrollArea } from './ScrollArea.tsx'
 import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
 
 function formatDate(timestamp: number) {
@@ -70,7 +71,7 @@ export const ConversationSidebar = defineComponent({
           </span>
           <span class="brand">Codex Inbox</span>
         </div>
-        <div class="sidebar-scroll">
+        <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">
             <button class="new-button" onClick={() => inbox.navigate(null)}>
@@ -137,7 +138,7 @@ export const ConversationSidebar = defineComponent({
               </button>
             )}
           </nav>
-        </div>
+        </ScrollArea>
         <div class="sidebar-bottom">
           <div class="connection-label" role="status">
             <span class={['connection', inbox.connection]} />

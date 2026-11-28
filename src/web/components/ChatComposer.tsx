@@ -2,6 +2,7 @@ import { displayError, t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowUp, CircleAlert, Square, X } from '@lucide/vue'
 import { useInbox } from '../stores/inbox.ts'
+import { ScrollArea } from './ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
   setup() {
@@ -20,7 +21,11 @@ export const ChatComposer = defineComponent({
           <div class="approval" key={approval.id}>
             <strong>{approval.kind ? t(approval.kind) : approval.title}</strong>
             {approval.reason && <p>{approval.reason}</p>}
-            {approval.command && <pre>{approval.command}</pre>}
+            {approval.command && (
+              <ScrollArea orientation="horizontal">
+                <pre>{approval.command}</pre>
+              </ScrollArea>
+            )}
             <div class="approval-actions">
               <button class="quiet-button" onClick={() => void inbox.decide(approval.id, false)}>
                 {t('decline')}
