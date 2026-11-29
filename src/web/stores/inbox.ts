@@ -6,8 +6,8 @@ import { attachmentLimitError, attachmentName } from '../../shared/attachments.t
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import { asError, t } from '../i18n/index.ts'
-import { inboxLocation, showsChat } from '../inbox-routes.ts'
-import type { InboxView } from '../inbox-routes.ts'
+import { inboxList, inboxLocation, showsChat } from '../inbox-routes.ts'
+import type { InboxList, InboxView } from '../inbox-routes.ts'
 import { mergeLatest } from './history.ts'
 import type { HistoryWindow } from './history.ts'
 import { preference, remember } from './preferences.ts'
@@ -65,7 +65,8 @@ export const useInbox = defineStore('inbox', () => {
   const threadsPhase = ref<LoadPhase>('idle')
   const threadsError = shallowRef<Error | null>(null)
   const loadingMore = ref(false)
-  const showArchived = ref(false)
+  const listView = ref<InboxList>('workspace')
+  const showArchived = computed(() => listView.value === 'archive')
   const threadCursor = ref<string | null>(null)
   const selectedId = ref<string | null>(null)
   const selected = ref<Thread>()
@@ -226,13 +227,10 @@ export const useInbox = defineStore('inbox', () => {
   function goTo(
     workspaceId: string,
     view: InboxView,
-    { replace = false, archived = showArchived.value, reportError = true } = {},
+    { replace = false, reportError = true } = {},
   ) {
     if (!router) return
-    const query = { ...router.currentRoute.value.query }
-    if (workspaceId && archived) query.archived = '1'
-    else delete query.archived
-    const destination = inboxLocation(workspaceId, view, query)
+    const destination = inboxLocation(workspaceId, view)
     const run = lifecycle
     const result = replace ? router.replace(destination) : router.push(destination)
     return result.catch((cause) => {
@@ -243,23 +241,23 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function openConversation(threadId: string) {
-    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, { threadId })
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, { threadId, list: listView.value })
   }
 
   function newConversation() {
-    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, 'draft', { archived: false })
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, 'draft')
   }
 
   function showConversationList() {
     const route = router?.currentRoute.value
     const workspaceId = route?.params.workspaceId
     if (route && showsChat(route) && typeof workspaceId === 'string') {
-      return goTo(workspaceId, 'workspace', { archived: route.query.archived === '1' })
+      return goTo(workspaceId, inboxList(route))
     }
   }
 
   function setArchiveView(archived: boolean) {
-    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, 'workspace', { archived })
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, archived ? 'archive' : 'workspace')
   }
 
   function applyRoute(route: RouteLocationNormalizedLoaded, previousRoute?: RouteLocationNormalizedLoaded) {
@@ -270,25 +268,22 @@ export const useInbox = defineStore('inbox', () => {
     const workspace = workspaces.value.find((entry) => entry.id === requested)
     const workspaceId = workspace?.id ?? defaultId
     if (!workspaceId) {
-      showArchived.value = false
+      listView.value = 'workspace'
       if (activeWorkspaceId.value) activateWorkspace('', null)
-      if (route.name !== 'home' || route.query.archived) return goTo('', 'workspace', { replace: true })
+      if (route.name !== 'home') return goTo('', 'workspace', { replace: true })
       return
     }
-    const archived = route.query.archived === '1'
+    const list = inboxList(route)
     if (route.name === 'home' || !workspace) {
-      return goTo(workspaceId, 'workspace', { replace: true, archived })
+      return goTo(workspaceId, list, { replace: true })
     }
-    if (route.name === 'draft' && archived) {
-      return goTo(workspaceId, 'draft', { replace: true, archived: false })
-    }
-    const archiveViewChanged = archived !== showArchived.value
-    showArchived.value = archived
+    const listChanged = list !== listView.value
+    listView.value = list
     if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, thread)
     else {
-      if (archiveViewChanged) resetList()
+      if (listChanged) resetList()
       const draftViewChanged = previousRoute && (route.name === 'draft') !== (previousRoute.name === 'draft')
-      if (archiveViewChanged || thread !== selectedId.value || (!thread && draftViewChanged)) openThread(thread)
+      if (listChanged || thread !== selectedId.value || (!thread && draftViewChanged)) openThread(thread)
     }
   }
 
@@ -341,7 +336,7 @@ export const useInbox = defineStore('inbox', () => {
 
   function switchWorkspace(id: string) {
     if (id === activeWorkspaceId.value || !workspaces.value.some((entry) => entry.id === id)) return
-    void goTo(id, 'workspace', { archived: false })
+    void goTo(id, 'workspace')
   }
 
   async function addWorkspace(path: string) {
@@ -398,7 +393,7 @@ export const useInbox = defineStore('inbox', () => {
     const index = previous.findIndex((workspace) => workspace.id === selected)
     const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
       ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
-    void goTo(next?.id ?? catalog.defaultId ?? '', 'workspace', { replace: true })
+    void goTo(next?.id ?? catalog.defaultId ?? '', listView.value, { replace: true })
   }
 
   async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
@@ -492,7 +487,7 @@ export const useInbox = defineStore('inbox', () => {
       if (workspaceId === activeWorkspaceId.value) syncList()
       if (attempt.version === navigation.value) {
         if (!id) {
-          await goTo(workspaceId, { threadId: result.thread.id }, { replace: true })
+          await goTo(workspaceId, { threadId: result.thread.id, list: 'workspace' }, { replace: true })
         } else {
           if (selected.value) {
             selected.value = {
@@ -529,9 +524,10 @@ export const useInbox = defineStore('inbox', () => {
     try {
       const result = await api.history(activeWorkspaceId.value, id)
       if (!isCurrent()) return
-      if (result.archived !== showArchived.value) {
-        const failure = await goTo(activeWorkspaceId.value, { threadId: id }, {
-          replace: true, archived: result.archived, reportError: false,
+      const list = result.archived ? 'archive' : 'workspace'
+      if (list !== listView.value) {
+        const failure = await goTo(activeWorkspaceId.value, { threadId: id, list }, {
+          replace: true, reportError: false,
         })
         if (isCurrent() && failure) throw failure
         return
@@ -625,7 +621,9 @@ export const useInbox = defineStore('inbox', () => {
     if (action === 'delete' || movesOutOfView) {
       ++listRequest
       threads.value = threads.value.filter((thread) => thread.id !== id)
-      if (router?.currentRoute.value.params.threadId === id) void goTo(activeWorkspaceId.value, 'workspace', { replace: true })
+      if (router?.currentRoute.value.params.threadId === id) {
+        void goTo(activeWorkspaceId.value, listView.value, { replace: true })
+      }
     }
     syncList()
   }
@@ -706,7 +704,7 @@ export const useInbox = defineStore('inbox', () => {
     threadsPhase.value = 'idle'
     threadsError.value = null
     loadingMore.value = false
-    showArchived.value = false
+    listView.value = 'workspace'
     selectedId.value = null
     selected.value = undefined
     history.value = { turns: [], nextCursor: null }

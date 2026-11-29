@@ -24,7 +24,10 @@ steps, tool activity, and reasoning summaries when Codex provides them.
 Expand a command or file change to see the command text, working directory, or affected paths
 reported by Codex.
 Use a conversation's row menu to archive or permanently delete it. The archived conversations
-view lets you read and restore archived threads. Permanent deletion includes spawned child threads.
+view at `/workspaces/<workspace-id>/archive` lets you read and restore archived threads.
+Archived conversation links use `/workspaces/<workspace-id>/archive/threads/<thread-id>`.
+Opening a conversation link after it has been archived or restored updates the address to match.
+Permanent deletion includes spawned child threads.
 
 Enter sends a message and Shift+Enter inserts a new line. Closing a tab leaves the
 server and active replies running.

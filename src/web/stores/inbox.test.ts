@@ -96,7 +96,7 @@ test('an archived conversation can retry when its canonical route throws', async
   const failure = new Error('archive route unavailable')
   router.onError(() => {})
   const removeGuard = router.beforeEach((to) => {
-    if (to.query.archived) throw failure
+    if (to.name === 'archivedThread') throw failure
   })
   read.resolve({ ...history(1, 0, null), archived: true })
   await Bun.sleep(0)
@@ -106,7 +106,7 @@ test('an archived conversation can retry when its canonical route throws', async
 
   removeGuard()
   await store.refreshCurrent()
-  expect(router.currentRoute.value.query.archived).toBe('1')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
   expect(store.conversationPhase).toBe('ready')
 })
 
@@ -137,15 +137,28 @@ test('loading more conversations preserves the visible list and retries the same
   expect(store.threads).toEqual([thread, earlier])
 })
 
-test('returning from an archived conversation preserves the filter and new drafts get their own route', async () => {
+test('archive navigation keeps the list and conversation under the same path', async () => {
+  const listScopes: boolean[] = []
   const { store, router } = await openInbox(
     async () => ({ ...history(1, 0, null), archived: true }),
-    '/workspaces/work/threads/thread?archived=1',
+    '/workspaces/work',
+    { threads: async (_workspace, _cursor, archived = false) => {
+      listScopes.push(archived)
+      return { data: archived ? [thread] : [], nextCursor: null }
+    } },
   )
+  await store.setArchiveView(true)
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive')
+  expect(showsChat(router.currentRoute.value)).toBe(false)
+  expect(listScopes.at(-1)).toBe(true)
+
+  await store.openConversation(thread.id)
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
   expect(showsChat(router.currentRoute.value)).toBe(true)
+  expect(store.selectedId).toBe(thread.id)
 
   await store.showConversationList()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work?archived=1')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive')
   expect(showsChat(router.currentRoute.value)).toBe(false)
   expect(store.selectedId).toBeNull()
   expect(store.showArchived).toBe(true)
@@ -155,6 +168,24 @@ test('returning from an archived conversation preserves the filter and new draft
   expect(showsChat(router.currentRoute.value)).toBe(true)
   expect(store.selectedId).toBeNull()
   expect(store.showArchived).toBe(false)
+})
+
+test('restoring the open conversation returns to the archive list', async () => {
+  const { store, router } = await openInbox(
+    async () => ({ ...history(1, 0, null), archived: true }),
+    '/workspaces/work/archive/threads/thread',
+    { changeThread: async () => {} },
+  )
+  expect(store.showArchived).toBe(true)
+  expect(store.selectedId).toBe(thread.id)
+
+  await store.changeThread(thread.id, 'unarchive')
+  await Bun.sleep(0)
+
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive')
+  expect(store.showArchived).toBe(true)
+  expect(store.selectedId).toBeNull()
+  expect(store.threads).not.toContainEqual(thread)
 })
 
 test('a new conversation finishing after the user returns to the list does not reopen the chat', async () => {
