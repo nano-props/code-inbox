@@ -326,32 +326,80 @@ test('HTTP renders the workspace while SSE waits for its first response', async 
   expect(store.conversationPhase).toBe('ready')
 })
 
-test('opening the stream reconciles after outstanding initial HTTP reads', async () => {
+test('opening the stream replaces outstanding initial HTTP reads', async () => {
   let reads = 0
   let listings = 0
+  let initialHistorySignal: AbortSignal | undefined
+  let initialListSignal: AbortSignal | undefined
   const initialHistory = Promise.withResolvers<History>()
   const initialList = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
-  const { store, stream } = await openInbox(async () => {
+  const { store, stream } = await openInbox(async (_workspace, _id, _cursor, signal) => {
     reads++
-    if (reads === 1) return initialHistory.promise
+    if (reads === 1) {
+      initialHistorySignal = signal
+      return initialHistory.promise
+    }
     return history(1, 1, null, { revision: 2, approvals: [], turn: turn(1) })
   }, undefined, {
-    threads: async () => {
+    threads: async (_workspace, _cursor, _archived, signal) => {
       listings++
-      if (listings === 1) return initialList.promise
+      if (listings === 1) {
+        initialListSignal = signal
+        return initialList.promise
+      }
       return { data: [thread], nextCursor: null }
     },
   })
-  stream.onopen()
   expect(reads).toBe(1)
   expect(listings).toBe(1)
-  initialHistory.resolve(history(1, 0, null))
-  initialList.resolve({ data: [], nextCursor: null })
+  stream.onopen()
   await Bun.sleep(0)
+  expect(initialHistorySignal?.aborted).toBe(true)
+  expect(initialListSignal?.aborted).toBe(true)
   expect(reads).toBe(2)
   expect(listings).toBe(2)
   expect(store.turns.map(({ id }) => id)).toEqual(['1'])
   expect(store.threads).toEqual([thread])
+  initialHistory.resolve(history(1, 0, null, { revision: 10, approvals: [], turn: turn(2, 'inProgress') }))
+  initialList.resolve({ data: [], nextCursor: null })
+  await Bun.sleep(0)
+  expect(store.active).toBe(false)
+  expect(store.threads).toEqual([thread])
+})
+
+test('the first stream connection can follow a server restart', async () => {
+  const { store, stream } = await openInbox(async () =>
+    history(1, 0, null, { revision: 10, approvals: [], turn: turn(1, 'inProgress') }),
+  )
+  expect(store.active).toBe(true)
+  api.history = async () => history(1, 1, null, { revision: 1, approvals: [], turn: turn(1) })
+  stream.onopen()
+  await Bun.sleep(0)
+  expect(store.active).toBe(false)
+  expect(store.live.revision).toBe(1)
+})
+
+test('reconnecting refreshes the list while an older read is still pending', async () => {
+  const { store, stream } = await openInbox(async () => history(1, 0, null))
+  stream.onopen()
+  await Bun.sleep(0)
+  const oldList = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
+  const fresh = { ...thread, name: 'After reconnect' }
+  let signal: AbortSignal | undefined
+  api.threads = async (_workspace, _cursor, _archived, requestSignal) => {
+    if (signal) return { data: [fresh], nextCursor: null }
+    signal = requestSignal
+    return oldList.promise
+  }
+  const pending = store.refreshList()
+  stream.onerror()
+  stream.onopen()
+  await Bun.sleep(0)
+  expect(signal?.aborted).toBe(true)
+  expect(store.threads).toEqual([fresh])
+  oldList.resolve({ data: [], nextCursor: null })
+  await pending
+  expect(store.threads).toEqual([fresh])
 })
 
 test('a rename updates the list and open conversation without refetching or losing to an older read', async () => {

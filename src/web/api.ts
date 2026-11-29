@@ -81,10 +81,10 @@ export const api = {
     return request<ModelCatalog>('/models?' + params, undefined, { signal })
   },
   events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
-  threads: (workspace: string, cursor?: string, archived = false) =>
-    request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived)),
-  history: (workspace: string, id: string, cursor?: string) =>
-    request<History>(inWorkspace(threadPath(id), workspace, cursor)),
+  threads: (workspace: string, cursor?: string, archived = false, signal?: AbortSignal) =>
+    request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived), undefined, { signal }),
+  history: (workspace: string, id: string, cursor?: string, signal?: AbortSignal) =>
+    request<History>(inWorkspace(threadPath(id), workspace, cursor), undefined, { signal }),
   send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}, receipt?: string) => {
     if (!files.length) {
       return messageRequest('/messages', workspace, { text, threadId, ...options, receipt })

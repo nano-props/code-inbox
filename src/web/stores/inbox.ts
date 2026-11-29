@@ -34,10 +34,6 @@ interface Submission {
   accepted?: Awaited<ReturnType<typeof api.send>>
 }
 
-interface HistoryRead {
-  pending?: Promise<void>
-}
-
 type LoadPhase = 'idle' | 'loading' | 'ready' | 'error'
 
 const emptyDraft: Draft = { text: '', files: [] }
@@ -109,8 +105,8 @@ export const useInbox = defineStore('inbox', () => {
   let listJob: Promise<void> | undefined
   let pendingListRefresh = false
   let pageCount = 1
-  let listGeneration = 0
-  let historyRead: HistoryRead | undefined
+  let listReads = new AbortController()
+  let historyRead: AbortController | undefined
   let metadataRevision = 0
   const threadNames = new Map<string, Extract<ThreadMutation, { type: 'threadRenamed' }>>()
   const threadPlacements = new Map<string, Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>()
@@ -192,9 +188,7 @@ export const useInbox = defineStore('inbox', () => {
       return listJob
     }
 
-    const generation = listGeneration
-    const connectionGeneration = streamGeneration
-    const isCurrent = () => generation === listGeneration && connectionGeneration === streamGeneration
+    const { signal } = listReads
     const archived = showArchived.value
     const revisionAtStart = metadataRevision
     if (threadsPhase.value !== 'ready') threadsPhase.value = 'loading'
@@ -206,8 +200,8 @@ export const useInbox = defineStore('inbox', () => {
         const entries: Thread[] = []
         let pages = 0
         do {
-          const page = await api.threads(workspaceId, cursor ?? undefined, archived)
-          if (!isCurrent()) return
+          const page = await api.threads(workspaceId, cursor ?? undefined, archived, signal)
+          if (signal.aborted) return
           entries.push(...page.data)
           cursor = page.nextCursor
           pages++
@@ -220,7 +214,7 @@ export const useInbox = defineStore('inbox', () => {
         threadCursor.value = cursor
         threadsPhase.value = 'ready'
       } catch (cause) {
-        if (!isCurrent()) return
+        if (signal.aborted) return
         if (threadsPhase.value === 'loading') {
           threadsPhase.value = 'error'
           threadsError.value = asError(cause)
@@ -229,7 +223,7 @@ export const useInbox = defineStore('inbox', () => {
         }
       }
     })().finally(() => {
-      if (generation !== listGeneration) return
+      if (signal.aborted) return
       listJob = undefined
       loadingMore.value = false
       if (!pendingListRefresh) return
@@ -251,7 +245,7 @@ export const useInbox = defineStore('inbox', () => {
       : undefined
     const seedLive = attempt?.streamGeneration === streamGeneration ? seed?.live : undefined
     ++navigation.value
-    historyRead = undefined
+    cancelHistoryRead()
     selectedId.value = id
     selected.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
     live.value = seedLive ?? emptyLive
@@ -328,16 +322,21 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  function resetList() {
-    ++listGeneration
+  function cancelListReads() {
+    listReads.abort()
+    listReads = new AbortController()
     listJob = undefined
     pendingListRefresh = false
+    loadingMore.value = false
+  }
+
+  function resetList() {
+    cancelListReads()
     pageCount = 1
     threads.value = []
     threadCursor.value = null
     threadsPhase.value = activeWorkspaceId.value ? 'loading' : 'idle'
     threadsError.value = null
-    loadingMore.value = false
     void refreshList()
   }
 
@@ -555,26 +554,25 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  function refreshCurrent() {
-    const id = selectedId.value
-    if (!id) return
-    const read: HistoryRead = {}
-    historyRead = read
-    read.pending = readCurrentHistory(id, read).finally(() => {
-      read.pending = undefined
-    })
-    return read.pending
+  function cancelHistoryRead() {
+    historyRead?.abort()
+    historyRead = undefined
   }
 
-  async function readCurrentHistory(id: string, read: HistoryRead) {
+  async function refreshCurrent() {
+    const id = selectedId.value
+    if (!id) return
+    historyRead?.abort()
+    const read = new AbortController()
+    historyRead = read
+    const { signal } = read
     const revision = live.value.revision
     const metadataAtStart = metadataRevision
-    const isCurrent = () => historyRead === read
     if (conversationPhase.value === 'error') conversationPhase.value = 'loading'
     conversationError.value = null
     try {
-      const result = await api.history(activeWorkspaceId.value, id)
-      if (!isCurrent()) return
+      const result = await api.history(activeWorkspaceId.value, id, undefined, signal)
+      if (signal.aborted) return
       const placement = threadPlacements.get(id)
       const action = placement && placement.revision > metadataAtStart ? placement.action : undefined
       if (action === 'delete') return
@@ -584,7 +582,7 @@ export const useInbox = defineStore('inbox', () => {
         const failure = await goTo(activeWorkspaceId.value, { threadId: id, list }, {
           replace: true, reportError: false,
         })
-        if (isCurrent() && failure) throw failure
+        if (!signal.aborted && failure) throw failure
         return
       }
       const snapshot = evictedLive && !result.live.turn && result.live.revision < evictedLive.revision
@@ -599,7 +597,7 @@ export const useInbox = defineStore('inbox', () => {
       acceptLive(snapshot, { rememberPrevious: false, fromSync: true })
       conversationPhase.value = 'ready'
     } catch (cause) {
-      if (!isCurrent()) return
+      if (signal.aborted) return
       if (loading.value) {
         conversationPhase.value = 'error'
         conversationError.value = asError(cause)
@@ -632,31 +630,20 @@ export const useInbox = defineStore('inbox', () => {
     events = undefined
     connection.value = 'connecting'
     if (!workspaceId) return
-    let opened = false
     let checkingCatalog = false
     const stream = api.events(workspaceId)
     events = stream
     stream.onopen = () => {
       if (stream !== events) return
-      if (opened || connection.value === 'offline') {
-        ++streamGeneration
-        historyRead = undefined
-        resyncLive = true
-        evictedLive = undefined
-        resetThreadMutations()
-      }
-      opened = true
+      ++streamGeneration
+      resyncLive = true
+      evictedLive = undefined
+      resetThreadMutations()
       connection.value = 'online'
+      // HTTP may have reached an earlier server before this subscription opened.
+      cancelListReads()
       void refreshList()
-      const initialRead = historyRead
-      if (!initialRead?.pending) {
-        void refreshCurrent()
-      } else {
-        // Reconcile after the initial HTTP read without issuing overlapping reads.
-        void initialRead.pending.then(() => {
-          if (stream === events && connection.value === 'online' && historyRead === initialRead) void refreshCurrent()
-        })
-      }
+      void refreshCurrent()
     }
     stream.onerror = () => {
       if (stream !== events) return
@@ -793,13 +780,11 @@ export const useInbox = defineStore('inbox', () => {
 
   function stop() {
     ++lifecycle
-    ++listGeneration
     ++navigation.value
     events?.close()
     events = undefined
-    listJob = undefined
-    pendingListRefresh = false
-    historyRead = undefined
+    cancelListReads()
+    cancelHistoryRead()
     resetThreadMutations()
     stopRoute?.()
     stopRoute = undefined
@@ -814,7 +799,6 @@ export const useInbox = defineStore('inbox', () => {
     threads.value = []
     threadsPhase.value = 'idle'
     threadsError.value = null
-    loadingMore.value = false
     listView.value = 'workspace'
     selectedId.value = null
     selected.value = undefined
@@ -836,8 +820,8 @@ export const useInbox = defineStore('inbox', () => {
   function loadMore(): Promise<void> | undefined {
     if (loadingMore.value || !threadCursor.value) return
     if (listJob) {
-      const generation = listGeneration
-      return listJob.then(() => generation === listGeneration ? loadMore() : undefined)
+      const { signal } = listReads
+      return listJob.then(() => signal.aborted ? undefined : loadMore())
     }
     loadingMore.value = true
     error.value = null
