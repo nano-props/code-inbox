@@ -75,13 +75,14 @@ export const api = {
     if (!files.length) {
       return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId, ...options })
     }
-    const { model, effort, approvalPolicy } = options
+    const { model, effort, approvalPolicy, sandbox } = options
     const body = new FormData()
     body.set('text', text)
     if (threadId) body.set('threadId', threadId)
     if (model) body.set('model', model)
     if (effort) body.set('effort', effort)
     if (approvalPolicy) body.set('approvalPolicy', approvalPolicy)
+    if (sandbox) body.set('sandbox', sandbox)
     for (const file of files) body.append('files', file)
     return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages/with-attachments', workspace), body)
   },

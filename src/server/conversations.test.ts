@@ -19,6 +19,7 @@ async function setup() {
   const methods: string[] = []
   const requests: { method: string; params: object }[] = []
   let turnError: Error | undefined
+  let sandbox = { type: 'workspaceWrite' }
   const chat = conversations({
     listeners,
     reply() {},
@@ -26,7 +27,17 @@ async function setup() {
       methods.push(method)
       requests.push({ method, params })
       if (method === 'config/read') {
-        return { config: { model: 'configured', model_provider: 'custom', model_reasoning_effort: 'high' } } as T
+        return {
+          config: {
+            model: 'configured', model_provider: 'custom', model_reasoning_effort: 'high',
+            sandbox_workspace_write: {
+              writable_roots: ['/additional-root'],
+              network_access: true,
+              exclude_tmpdir_env_var: true,
+              exclude_slash_tmp: true,
+            },
+          },
+        } as T
       }
       if (method === 'model/list') {
         return ('cursor' in params && params.cursor
@@ -39,12 +50,16 @@ async function setup() {
               { model: 'hidden', displayName: 'Hidden', hidden: true },
             ], nextCursor: 'more' }) as T
       }
-      if (method === 'thread/start') return { thread, model: 'model' in params ? params.model : undefined } as T
+      if (method === 'thread/start') {
+        sandbox = { type: 'sandbox' in params && params.sandbox === 'danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite' }
+        return { thread, model: 'model' in params ? params.model : undefined, sandbox } as T
+      }
       if (method === 'thread/read' || method === 'thread/resume') {
-        return { thread: { ...thread, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' } } as T
+        return { thread: { ...thread, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
       }
       if (method === 'turn/start') {
         if (turnError) throw turnError
+        if ('sandboxPolicy' in params && params.sandboxPolicy) sandbox = params.sandboxPolicy as typeof sandbox
         return { turn } as T
       }
       throw new Error('Unexpected request ' + method)
@@ -97,16 +112,36 @@ test('models and reasoning effort apply to new and resumed threads', async () =>
   expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { effort: 'medium' } })
 })
 
-test('the approval mode applies on each turn while keeping workspace sandboxing', async () => {
+test('each approval mode sets permissions and can restore the workspace sandbox', async () => {
   const { chat, requests, emit } = await setup()
   await chat.send(thread.cwd, undefined, 'no prompts', [], { approvalPolicy: 'never' })
   expect(requests[0]).toMatchObject({ method: 'thread/start', params: { sandbox: 'workspace-write', approvalPolicy: 'never' } })
   expect(requests[1]).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never' } })
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
 
+  await chat.send(thread.cwd, thread.id, 'full access', [], { sandbox: 'danger-full-access' })
+  expect(requests.at(-2)).toMatchObject({ method: 'thread/resume', params: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
+  expect(requests.at(-1)).toMatchObject({
+    method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' },
+  })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+
   await chat.send(thread.cwd, thread.id, 'ask again', [new File(['sample'], 'sample.txt')])
-  expect(requests.at(-2)).toMatchObject({ method: 'thread/resume', params: { sandbox: 'workspace-write', approvalPolicy: 'on-request' } })
-  expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'on-request' } })
+  expect(requests.at(-3)).toMatchObject({ method: 'thread/resume', params: { sandbox: 'workspace-write', approvalPolicy: 'on-request' } })
+  expect(requests.at(-2)).toEqual({ method: 'config/read', params: { cwd: thread.cwd } })
+  expect(requests.at(-1)).toMatchObject({
+    method: 'turn/start',
+    params: {
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: ['/additional-root'],
+        networkAccess: true,
+        excludeTmpdirEnvVar: true,
+        excludeSlashTmp: true,
+      },
+      approvalPolicy: 'on-request',
+    },
+  })
 })
 
 test('approvals retain command cwd and file scope even when the patch notification arrives later', async () => {

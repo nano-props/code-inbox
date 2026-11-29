@@ -687,10 +687,14 @@ button:disabled {
   margin-inline-end: auto;
   white-space: nowrap;
 }
-.composer-approval-trigger[data-policy='never'] {
+.composer-approval-trigger[data-mode='never'] {
   color: var(--goblin-status-warning-text);
 }
-.composer-approval-trigger[data-policy='never'] svg:first-child {
+.composer-approval-trigger[data-mode='full-access'],
+.approval-mode-item[data-mode='full-access'] {
+  color: var(--goblin-status-danger-text);
+}
+.composer-approval-trigger:is([data-mode='never'], [data-mode='full-access']) svg:first-child {
   color: inherit;
 }
 .composer-model-name {

@@ -10,35 +10,41 @@ import {
   DropdownMenuTrigger,
 } from 'reka-ui'
 import { defineComponent } from 'vue'
+import type { ApprovalMode } from '../../shared/chat.ts'
 import { t } from '../i18n/index.ts'
 import { useInbox } from '../stores/inbox.ts'
 
-const modes = [
-  { policy: 'on-request', label: 'askForApproval', description: 'askForApprovalDescription' },
-  { policy: 'never', label: 'skipApprovalPrompts', description: 'skipApprovalPromptsDescription' },
-] as const
+const modes = {
+  'on-request': { label: 'askForApproval', description: 'askForApprovalDescription' },
+  never: { label: 'skipApprovalPrompts', description: 'skipApprovalPromptsDescription' },
+  'full-access': { label: 'fullAccess', description: 'fullAccessDescription' },
+} as const satisfies Record<ApprovalMode, { label: string; description: string }>
+
+function isApprovalMode(value: unknown): value is ApprovalMode {
+  return typeof value === 'string' && Object.hasOwn(modes, value)
+}
 
 export const ApprovalModePicker = defineComponent({
   setup() {
     const inbox = useInbox()
 
     return () => {
-      const policy = inbox.approvalPolicy
-      const mode = t(policy === 'never' ? 'skipApprovalPrompts' : 'askForApproval')
-      const label = t('approvalModeValue', { mode })
+      const mode = inbox.approvalMode
+      const modeLabel = t(modes[mode].label)
+      const label = t('approvalModeValue', { mode: modeLabel })
       return (
         <DropdownMenuRoot>
           <DropdownMenuTrigger asChild>
             <button
               class="composer-option-trigger composer-approval-trigger"
               type="button"
-              data-policy={policy}
+              data-mode={mode}
               aria-label={label}
               title={label}
               disabled={inbox.active || inbox.draftSending || inbox.loading}
             >
               <Shield size={14} aria-hidden="true" />
-              <span>{mode}</span>
+              <span>{modeLabel}</span>
               <ChevronDown size={13} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
@@ -47,13 +53,13 @@ export const ApprovalModePicker = defineComponent({
               <DropdownMenuLabel class="composer-option-menu-label">{t('workspaceApprovalMode')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 aria-label={t('workspaceApprovalMode')}
-                modelValue={policy}
+                modelValue={mode}
                 onUpdate:modelValue={(value) => {
-                  if (value === 'on-request' || value === 'never') inbox.setApprovalPolicy(value)
+                  if (isApprovalMode(value)) inbox.setApprovalMode(value)
                 }}
               >
-                {modes.map(({ policy, label, description }) => (
-                  <DropdownMenuRadioItem class="select-item approval-mode-item" value={policy} key={policy}>
+                {Object.entries(modes).map(([value, { label, description }]) => (
+                  <DropdownMenuRadioItem class="select-item approval-mode-item" value={value} key={value} data-mode={value}>
                     <DropdownMenuItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenuItemIndicator>
                     <span>{t(label)}</span>
                     <span class="approval-mode-description">{t(description)}</span>

@@ -34,6 +34,7 @@ interface ThreadSettings {
   model?: string
   modelProvider?: string
   reasoningEffort?: string | null
+  sandbox?: { type: string }
 }
 
 function chatMessage(item: CodexItem): Message | undefined {
@@ -288,11 +289,36 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     return data.some((thread) => thread.id === threadId)
   }
 
+  async function workspaceSandboxPolicy(workspace: string) {
+    const { config } = await codex.request<{
+      config: {
+        sandbox_workspace_write?: {
+          writable_roots?: string[]
+          network_access?: boolean
+          exclude_tmpdir_env_var?: boolean
+          exclude_slash_tmp?: boolean
+        } | null
+      }
+    }>('config/read', { cwd: workspace })
+    const settings = config.sandbox_workspace_write
+    return {
+      type: 'workspaceWrite',
+      writableRoots: settings?.writable_roots,
+      networkAccess: settings?.network_access,
+      excludeTmpdirEnvVar: settings?.exclude_tmpdir_env_var,
+      excludeSlashTmp: settings?.exclude_slash_tmp,
+    }
+  }
+
   async function send(
     workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
-    { model, effort, approvalPolicy = 'on-request' }: SendOptions = {},
+    { model, effort, approvalPolicy = 'on-request', sandbox }: SendOptions = {},
   ) {
-    const options = { sandbox: 'workspace-write', approvalPolicy }
+    const fullAccess = sandbox === 'danger-full-access'
+    const options = {
+      sandbox: fullAccess ? 'danger-full-access' : 'workspace-write',
+      approvalPolicy: fullAccess ? 'never' : approvalPolicy,
+    }
     const existingThread = threadId ? await read(workspace, threadId) : undefined
     if (existingThread) {
       const id = existingThread.id
@@ -302,6 +328,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     }
 
     let thread = existingThread
+    let threadSandbox: ThreadSettings['sandbox']
     let discard: (() => Promise<void>) | undefined
     let turnRequested = false
     try {
@@ -315,10 +342,12 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         thread.model ??= resumed.model
         thread.modelProvider ??= resumed.modelProvider
         thread.reasoningEffort ??= resumed.reasoningEffort ?? undefined
+        threadSandbox = resumed.sandbox
       } else {
         const started = await codex.request<ThreadSettings & { thread: Thread }>(
           'thread/start', { ...options, cwd: workspace, model },
         )
+        threadSandbox = started.sandbox
         thread = threadSummary({
           ...started.thread,
           model: started.model ?? started.thread.model,
@@ -330,13 +359,18 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         starting.add(thread.id)
         managed.set(thread.id, workspace)
       }
-      turnRequested = true
       const inheritedEffort = existingThread && (!model || model === thread.model) ? thread.reasoningEffort : undefined
+      // A resumed live thread can retain the previous turn's sandbox.
+      const sandboxPolicy = fullAccess
+        ? { type: 'dangerFullAccess' }
+        : threadSandbox?.type === 'dangerFullAccess' ? await workspaceSandboxPolicy(workspace) : undefined
+      turnRequested = true
       const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
         threadId: thread.id, input: prepared.input,
         model: existingThread ? model ?? thread.model : undefined,
         effort: effort ?? inheritedEffort,
-        approvalPolicy,
+        approvalPolicy: options.approvalPolicy,
+        sandboxPolicy,
       })
       if (existingThread && model && model !== thread.model) thread.reasoningEffort = undefined
       if (existingThread && model) thread.model = model

@@ -52,13 +52,14 @@ function requestWorkspace(c: Context) {
   return selected
 }
 
-function messageOptions(model: unknown, effort: unknown, approvalPolicy: unknown): SendOptions {
+function messageOptions(model: unknown, effort: unknown, approvalPolicy: unknown, sandbox: unknown): SendOptions {
   if (model !== undefined && (typeof model !== 'string' || !model.trim())) throw new AppError('invalidModel')
   if (effort !== undefined && (typeof effort !== 'string' || !effort.trim())) throw new AppError('invalidReasoningEffort')
   if (approvalPolicy !== undefined && approvalPolicy !== 'on-request' && approvalPolicy !== 'never') {
     throw new AppError('invalidApprovalPolicy')
   }
-  return { model: model?.trim(), effort: effort?.trim(), approvalPolicy }
+  if (sandbox !== undefined && sandbox !== 'danger-full-access') throw new AppError('invalidApprovalPolicy')
+  return { model: model?.trim(), effort: effort?.trim(), approvalPolicy, sandbox }
 }
 const shutdown = new AbortController()
 let server: ReturnType<typeof serve> | undefined
@@ -185,7 +186,7 @@ if (!shutdown.signal.aborted) {
     if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
       throw new AppError('invalidMessage')
     }
-    const options = messageOptions(body.model, body.effort, body.approvalPolicy)
+    const options = messageOptions(body.model, body.effort, body.approvalPolicy, body.sandbox)
     return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text, [], options))
   })
   app.post(attachmentRoute, bodyLimit({
@@ -207,6 +208,7 @@ if (!shutdown.signal.aborted) {
     }
     const options = messageOptions(
       body.get('model') ?? undefined, body.get('effort') ?? undefined, body.get('approvalPolicy') ?? undefined,
+      body.get('sandbox') ?? undefined,
     )
     return c.json(await chat.send(path, threadId, text.trim(), files, options))
   })

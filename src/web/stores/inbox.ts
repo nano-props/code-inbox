@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, RouteLocationRaw, Router } from 'vue-router'
-import type { ApprovalPolicy, GenerationOptions, LiveThread, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
+import type { ApprovalMode, GenerationOptions, LiveThread, SendOptions, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { attachmentLimitError, attachmentName } from '../../shared/attachments.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
@@ -41,8 +41,8 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
-  const withoutApprovals = shallowReactive(new Set<string>())
-  const approvalPolicy = computed<ApprovalPolicy>(() => withoutApprovals.has(activeWorkspaceId.value) ? 'never' : 'on-request')
+  const workspaceApprovalModes = shallowReactive(new Map<string, ApprovalMode>())
+  const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value) ?? 'on-request')
   let currentCatalog: WorkspaceCatalog | undefined
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
@@ -238,16 +238,16 @@ export const useInbox = defineStore('inbox', () => {
     for (const key of drafts.keys()) {
       if (!open.has(key.slice(0, key.indexOf('/')))) drafts.delete(key)
     }
-    for (const id of withoutApprovals) {
-      if (!open.has(id)) withoutApprovals.delete(id)
+    for (const id of workspaceApprovalModes.keys()) {
+      if (!open.has(id)) workspaceApprovalModes.delete(id)
     }
   }
 
-  function setApprovalPolicy(policy: ApprovalPolicy) {
+  function setApprovalMode(mode: ApprovalMode) {
     const id = activeWorkspaceId.value
     if (!id || active.value || draftSending.value || loading.value) return
-    if (policy === 'never') withoutApprovals.add(id)
-    else withoutApprovals.delete(id)
+    if (mode === 'on-request') workspaceApprovalModes.delete(id)
+    else workspaceApprovalModes.set(id, mode)
   }
 
   async function closeWorkspace(id: string) {
@@ -317,7 +317,12 @@ export const useInbox = defineStore('inbox', () => {
     const files = original.files
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
-    const options = { ...original.generation, approvalPolicy: approvalPolicy.value }
+    const mode = approvalMode.value
+    const options: SendOptions = {
+      ...original.generation,
+      approvalPolicy: mode === 'full-access' ? 'never' : mode,
+      ...(mode === 'full-access' && { sandbox: 'danger-full-access' }),
+    }
     const version = navigation.value
     const run = lifecycle
     sending.value = true
@@ -496,7 +501,7 @@ export const useInbox = defineStore('inbox', () => {
     stopRoute = undefined
     router = undefined
     activeWorkspaceId.value = ''
-    withoutApprovals.clear()
+    workspaceApprovalModes.clear()
     currentCatalog = undefined
     workspaces.value = []
     threads.value = []
@@ -548,8 +553,8 @@ export const useInbox = defineStore('inbox', () => {
     workspace,
     workspaces,
     activeWorkspaceId,
-    approvalPolicy,
-    setApprovalPolicy,
+    approvalMode,
+    setApprovalMode,
     addWorkspace,
     closeWorkspace,
     moveWorkspace,

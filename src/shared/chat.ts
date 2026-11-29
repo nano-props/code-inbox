@@ -15,9 +15,11 @@ export interface GenerationOptions {
 }
 
 export type ApprovalPolicy = 'on-request' | 'never'
+export type ApprovalMode = ApprovalPolicy | 'full-access'
 
 export interface SendOptions extends GenerationOptions {
   approvalPolicy?: ApprovalPolicy
+  sandbox?: 'danger-full-access'
 }
 
 export interface ModelOption {
