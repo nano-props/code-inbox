@@ -12,7 +12,7 @@ import { getMimeType } from 'hono/utils/mime'
 import type { SendOptions, ThreadAction } from '../shared/chat.ts'
 import { attachmentLimitError, maxAttachmentBatchBytes } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
-import { conversationRoute, messageResultHeader, workspaceRoute } from '../shared/web-routes.ts'
+import { inboxPaths, messageResultHeader } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
 import { inboxAuth } from './auth.ts'
 import { openAttachmentStore } from './attachments.ts'
@@ -312,7 +312,7 @@ if (!shutdown.signal.aborted) {
       headers: { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' },
     })
   })
-  for (const path of ['/', workspaceRoute, conversationRoute]) {
+  for (const path of Object.values(inboxPaths)) {
     app.get(path, async (c) => {
       const file = await readWebFile('index.html')
       return file ? c.html(file.toString('utf8')) : c.text('Build the frontend with bun run build:web', 503)

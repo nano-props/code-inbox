@@ -20,8 +20,8 @@ function formatDate(timestamp: number) {
 }
 
 export const ConversationSidebar = defineComponent({
-  emits: ['reveal', 'openChat'],
-  setup(_, { emit }) {
+  props: { compact: Boolean },
+  setup(props) {
     const inbox = useInbox()
     const preferences = usePreferences()
     const filter = ref('')
@@ -33,7 +33,7 @@ export const ConversationSidebar = defineComponent({
       return inbox.threads.filter((thread) => `${titleFor(thread)} ${thread.preview}`.toLowerCase().includes(query))
     })
     async function openSearch() {
-      if (matchMedia('(max-width: 680px)').matches) emit('reveal')
+      if (props.compact) await inbox.showConversationList()
       else preferences.sidebarCollapsed = false
       searchOpen.value = true
       await nextTick()
@@ -44,11 +44,6 @@ export const ConversationSidebar = defineComponent({
       searchOpen.value = false
       filter.value = ''
       void nextTick(() => searchButton.value?.focus())
-    }
-
-    function openConversation(id: string | null) {
-      inbox.navigate(id)
-      emit('openChat')
     }
 
     function keyboardShortcut(event: KeyboardEvent) {
@@ -74,7 +69,7 @@ export const ConversationSidebar = defineComponent({
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">
-            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => openConversation(null)}>
+            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => void inbox.newConversation()}>
               <Plus size={16} /> {t('newConversation')}
             </button>
             <div class="navigator-heading">
@@ -132,7 +127,7 @@ export const ConversationSidebar = defineComponent({
                 <button
                   class={['thread', inbox.selectedId === thread.id && 'is-selected']}
                   aria-current={inbox.selectedId === thread.id ? 'page' : undefined}
-                  onClick={() => openConversation(thread.id)}
+                  onClick={() => void inbox.openConversation(thread.id)}
                 >
                   <span class="thread-icon">
                     <MessageCircle size={16} />

@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import type { RouteLocationRaw } from 'vue-router'
 import type { LiveThread, Turn } from '../../shared/chat.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import type { History } from '../api.ts'
+import { inboxRouteRecords, showsChat } from '../inbox-routes.ts'
 import { useInbox } from './inbox.ts'
 
 const originalApi = { ...api }
@@ -24,7 +26,10 @@ function history(first: number, last: number, nextCursor: string | null, live: L
   }
 }
 
-async function openInbox(read: typeof api.history) {
+async function openInbox(
+  read: typeof api.history,
+  initial: RouteLocationRaw = { name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } },
+) {
   const stream = { onopen: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {}, addEventListener() {} }
   Object.assign(api, {
     history: read,
@@ -34,12 +39,9 @@ async function openInbox(read: typeof api.history) {
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [
-      { path: '/workspaces/:workspaceId', name: 'workspace', component: page },
-      { path: '/workspaces/:workspaceId/conversations/:threadId', name: 'conversation', component: page },
-    ],
+    routes: inboxRouteRecords(page),
   })
-  await router.push({ name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } })
+  await router.push(initial)
   setActivePinia(createPinia())
   const store = useInbox()
   inbox = store
@@ -50,6 +52,74 @@ async function openInbox(read: typeof api.history) {
 afterEach(() => {
   inbox?.stop()
   Object.assign(api, originalApi)
+})
+
+test('returning from an archived conversation preserves the filter and new drafts get their own route', async () => {
+  const { store, router } = await openInbox(
+    async () => ({ ...history(1, 0, null), archived: true }),
+    '/workspaces/work/conversations/thread?archived=1',
+  )
+  expect(showsChat(router.currentRoute.value)).toBe(true)
+
+  await store.showConversationList()
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work?archived=1')
+  expect(showsChat(router.currentRoute.value)).toBe(false)
+  expect(store.selectedId).toBeNull()
+  expect(store.showArchived).toBe(true)
+
+  await store.newConversation()
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/new')
+  expect(showsChat(router.currentRoute.value)).toBe(true)
+  expect(store.selectedId).toBeNull()
+  expect(store.showArchived).toBe(false)
+})
+
+test('a new conversation finishing after the user returns to the list does not reopen the chat', async () => {
+  const { store, router } = await openInbox(async () => history(1, 0, null), '/workspaces/work/new')
+  const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.send>>>()
+  const created = { ...thread, id: 'created' }
+  api.send = () => sent.promise
+  store.draft = 'new conversation'
+  const sending = store.send()
+
+  await store.showConversationList()
+  sent.resolve({ thread: created, live: { revision: 0, approvals: [] } })
+  await sending
+
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+  expect(store.selectedId).toBeNull()
+  expect(store.threads).toContainEqual(created)
+})
+
+test('a created conversation is selected only after the router accepts its URL', async () => {
+  const created = { ...thread, id: 'created' }
+  const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
+  const historyRequest = Promise.withResolvers<History>()
+  const requestedIds: string[] = []
+  const { store, router } = await openInbox((_workspace, id) => {
+    requestedIds.push(id)
+    return historyRequest.promise
+  }, '/workspaces/work/new')
+  api.send = async () => ({ thread: created, live: started })
+  const removeGuard = router.beforeEach((to) => to.params.threadId !== created.id)
+
+  store.draft = 'new conversation'
+  await store.send()
+  removeGuard()
+  expect(router.currentRoute.value.name).toBe('draft')
+  expect(store.selectedId).toBeNull()
+  expect(store.threads).toContainEqual(created)
+  expect(requestedIds).toEqual([])
+
+  const accepted = { ...thread, id: 'accepted' }
+  api.send = async () => ({ thread: accepted, live: started })
+  store.draft = 'start another conversation'
+  await store.send()
+  expect(router.currentRoute.value.params.threadId).toBe(accepted.id)
+  expect(store.selectedId).toBe(accepted.id)
+  expect(store.live).toEqual(started)
+  expect(requestedIds).toEqual([accepted.id])
+  historyRequest.resolve({ ...history(1, 0, null, started), thread: accepted })
 })
 
 test('the first SSE connection catches up a turn that completed before subscription', async () => {
