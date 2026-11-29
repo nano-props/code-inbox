@@ -67,7 +67,7 @@ function messageRequest(path: string, workspace: string, body?: object) {
 }
 
 export const api = {
-  auth: () => request<AuthStatus>('/auth'),
+  auth: (signal: AbortSignal) => request<AuthStatus>('/auth', undefined, { signal }),
   login: (password: string) => request<AuthStatus>('/auth/login', { password }),
   logout: () => request<AuthStatus>('/auth/logout', {}),
   workspaces: () => request<WorkspaceCatalog>('/workspaces'),

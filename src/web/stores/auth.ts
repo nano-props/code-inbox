@@ -1,29 +1,39 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { AppError } from '../../shared/errors.ts'
 import { asError } from '../i18n/index.ts'
 import { api } from '../api.ts'
 import type { AuthStatus } from '../api.ts'
 
 export const useAuth = defineStore('auth', () => {
-  const phase = ref<'loading' | 'ready' | 'login' | 'error'>('loading')
+  const phase = ref<'checking' | 'ready' | 'login' | 'error'>('checking')
   const required = ref(false)
   const busy = ref(false)
   const error = ref<Error | null>(null)
+  let sessionCheck: AbortController | undefined
+
+  onScopeDispose(() => sessionCheck?.abort())
 
   function update(status: AuthStatus) {
     required.value = status.required
     phase.value = status.signedIn ? 'ready' : 'login'
   }
 
-  async function start() {
-    phase.value = 'loading'
+  async function checkSession() {
+    sessionCheck?.abort()
+    const check = new AbortController()
+    sessionCheck = check
+    phase.value = 'checking'
     error.value = null
     try {
-      update(await api.auth())
+      const status = await api.auth(check.signal)
+      if (!check.signal.aborted) update(status)
     } catch (cause) {
-      phase.value = 'error'
+      if (check.signal.aborted) return
       error.value = asError(cause)
+      phase.value = 'error'
+    } finally {
+      if (sessionCheck === check) sessionCheck = undefined
     }
   }
 
@@ -60,5 +70,5 @@ export const useAuth = defineStore('auth', () => {
     }
   }
 
-  return { phase, required, busy, error, start, signIn, signOut, showLogin }
+  return { phase, required, busy, error, checkSession, signIn, signOut, showLogin }
 })

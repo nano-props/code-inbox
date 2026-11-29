@@ -9,7 +9,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
-    proxy: { '/api': `http://127.0.0.1:${process.env.INBOX_PORT || 4310}` },
+    proxy: { '/api/': `http://127.0.0.1:${process.env.INBOX_PORT || 4310}` },
   },
   build: {
     outDir: resolve(import.meta.dirname, 'dist/web'),

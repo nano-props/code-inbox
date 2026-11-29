@@ -1326,10 +1326,26 @@ button:disabled {
   min-height: 2.25rem;
   margin-top: 0.35rem;
 }
-.login-status {
-  padding: 0.75rem 1rem;
+.session-check {
+  display: grid;
+  height: 100dvh;
+  overflow: auto;
+  place-content: safe center;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 1rem;
   color: var(--muted);
+  text-align: center;
   font-size: 0.875rem;
+}
+.session-check [role='alert'] {
+  color: var(--goblin-status-danger-text);
+}
+.session-check button {
+  min-height: 2rem;
+  padding: 0 0.65rem;
+  color: var(--primary);
+  text-decoration: underline;
 }
 .login-error {
   display: flex;
