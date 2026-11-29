@@ -1,12 +1,12 @@
 import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
 import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
-import inboxIcon from '../inbox-icon.svg?no-inline'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { ConversationActions } from './ConversationActions.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
+import { SidebarBrand } from './SidebarBrand.tsx'
 import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
 
 function formatDate(timestamp: number) {
@@ -70,10 +70,7 @@ export const ConversationSidebar = defineComponent({
 
     return () => (
       <aside id="conversation-sidebar" class="sidebar" aria-label={t('conversations')}>
-        <div class="sidebar-heading">
-          <img class="brand-icon" src={inboxIcon} alt="" />
-          <span class="brand">Code Inbox</span>
-        </div>
+        <SidebarBrand />
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">

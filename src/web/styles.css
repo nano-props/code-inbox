@@ -305,6 +305,32 @@ button:disabled {
   background: var(--goblin-status-success-text);
 }
 
+.session-check {
+  position: relative;
+}
+.session-status {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  inline-size: calc(var(--sidebar-width) - 1px);
+  background: var(--goblin-surface-navigation);
+}
+.session-status .connection {
+  background: var(--muted);
+}
+.session-error {
+  padding-block: 0.25rem;
+  color: var(--goblin-status-danger-text);
+  overflow-wrap: anywhere;
+}
+.session-status .quiet-button {
+  flex: none;
+}
+.sidebar-collapsed .session-status {
+  background: var(--goblin-surface-canvas);
+}
+
 .chat {
   background: var(--goblin-surface-canvas);
 }
@@ -1228,6 +1254,10 @@ button:disabled {
     width: 100%;
     border-right: 0;
   }
+  .session-check .session-status {
+    inline-size: 100%;
+    background: var(--goblin-surface-navigation);
+  }
   .chat {
     z-index: 1;
     background: var(--goblin-surface-canvas);
@@ -1325,27 +1355,6 @@ button:disabled {
 .login-form button {
   min-height: 2.25rem;
   margin-top: 0.35rem;
-}
-.session-check {
-  display: grid;
-  height: 100dvh;
-  overflow: auto;
-  place-content: safe center;
-  justify-items: center;
-  gap: 0.25rem;
-  padding: 1rem;
-  color: var(--muted);
-  text-align: center;
-  font-size: 0.875rem;
-}
-.session-check [role='alert'] {
-  color: var(--goblin-status-danger-text);
-}
-.session-check button {
-  min-height: 2rem;
-  padding: 0 0.65rem;
-  color: var(--primary);
-  text-decoration: underline;
 }
 .login-error {
   display: flex;
