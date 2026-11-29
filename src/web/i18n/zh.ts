@@ -10,7 +10,7 @@ export const zh = {
   system: '跟随系统',
   light: '浅色',
   dark: '深色',
-  mono: '单色',
+  mono: 'Mono',
   connecting: '正在连接…',
   connected: '已连接',
   reconnecting: '正在重新连接…',

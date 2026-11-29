@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline'
 import { execa } from 'execa'
+import { version } from '../../package.json'
 
 interface Packet {
   id?: string | number
@@ -105,7 +106,7 @@ export function startCodex(cwd: string) {
 
   async function initialize() {
     await request('initialize', {
-      clientInfo: { name: 'code_inbox', title: 'code-inbox', version: '0.1.0' },
+      clientInfo: { name: 'code_inbox', title: 'code-inbox', version },
     })
     write({ method: 'initialized' })
   }
