@@ -2,7 +2,7 @@
 
 ## Runtime
 
-The server supports modern Linux and macOS. `bun run build` creates `dist/code-inbox` for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to a directory on the server’s PATH and run `code-inbox serve`. Bun and the repository files are only needed to build it.
+The server supports modern Linux and macOS. Use Bun 1.4.5 or newer to build or run from source. `bun run build` creates `dist/code-inbox` for the build machine’s platform. The standalone binary includes the Bun runtime, Hono server, and Vue frontend. Copy it to a directory on the server’s PATH and run `code-inbox serve`.
 
 `./serve.sh` builds and launches the binary. The script forwards arguments to `code-inbox serve` and uses the directory you run it from as the default workspace on first launch.
 

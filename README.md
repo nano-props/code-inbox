@@ -4,7 +4,7 @@ A browser chat for Codex with workspace switching, conversation history, and str
 
 ## Build and run
 
-Code Inbox supports modern Linux and macOS. Build with Bun 1.4.2 or newer.
+Code Inbox supports modern Linux and macOS. Build with Bun 1.4.5 or newer.
 On the machine running Inbox, install a recent Codex CLI,
 make it available on PATH or via `INBOX_CODEX_BIN`, and run `codex login` as the user who will run Inbox.
 
