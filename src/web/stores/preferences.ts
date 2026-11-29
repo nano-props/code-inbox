@@ -17,6 +17,7 @@ export const modes = [
 const appearanceKey = 'code-inbox.appearance'
 const paletteKey = 'code-inbox.palette'
 const sidebarKey = 'code-inbox.sidebar'
+const sidebarWidthKey = 'code-inbox.sidebar-width'
 const languageKey = 'code-inbox.language'
 
 export function preference(key: string, fallback: string | null = null) {
@@ -43,6 +44,8 @@ export const usePreferences = defineStore('preferences', () => {
   const palette = ref(palettes.find((item) => item.id === preference(paletteKey))?.id ?? 'macos')
   const resolvedTheme = ref<'light' | 'dark'>('light')
   const sidebarCollapsed = ref(preference(sidebarKey) === 'collapsed')
+  const savedSidebarWidth = Number(preference(sidebarWidthKey))
+  const sidebarWidth = ref(Number.isFinite(savedSidebarWidth) && savedSidebarWidth > 0 ? savedSidebarWidth : null)
   const savedLanguage = preference(languageKey)
   const language = ref<Locale | 'auto'>(isLocale(savedLanguage) ? savedLanguage : 'auto')
 
@@ -91,6 +94,7 @@ export const usePreferences = defineStore('preferences', () => {
     remember(paletteKey, palette.value)
   })
   watch(sidebarCollapsed, (collapsed) => remember(sidebarKey, collapsed ? 'collapsed' : 'expanded'))
+  watch(sidebarWidth, (width) => remember(sidebarWidthKey, width === null ? null : String(width)))
 
-  return { mode, palette, language, resolvedTheme, sidebarCollapsed, setMode, setPalette, setLanguage }
+  return { mode, palette, language, resolvedTheme, sidebarCollapsed, sidebarWidth, setMode, setPalette, setLanguage }
 })

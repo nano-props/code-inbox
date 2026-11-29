@@ -67,6 +67,7 @@ export const en = {
   loadMore: 'Load more',
   showSidebar: 'Show sidebar',
   hideSidebar: 'Hide sidebar',
+  resizeSidebar: 'Resize sidebar',
   conversationTitle: 'Conversation title',
   saveTitle: 'Save title',
   cancelRename: 'Cancel rename',

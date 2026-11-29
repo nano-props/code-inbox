@@ -66,6 +66,7 @@ export const ko = {
   loadMore: '더 불러오기',
   showSidebar: '사이드바 표시',
   hideSidebar: '사이드바 숨기기',
+  resizeSidebar: '사이드바 너비 조절',
   conversationTitle: '대화 제목',
   saveTitle: '제목 저장',
   cancelRename: '이름 변경 취소',

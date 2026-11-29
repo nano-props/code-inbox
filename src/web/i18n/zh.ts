@@ -66,6 +66,7 @@ export const zh = {
   loadMore: '加载更多',
   showSidebar: '显示侧栏',
   hideSidebar: '隐藏侧栏',
+  resizeSidebar: '调整侧栏宽度',
   conversationTitle: '会话标题',
   saveTitle: '保存标题',
   cancelRename: '取消重命名',

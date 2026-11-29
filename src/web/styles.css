@@ -14,7 +14,6 @@
   --primary: var(--goblin-action-primary);
   --radius: 0.5rem;
   --toolbar-height: 2.5rem;
-  --sidebar-width: clamp(15rem, 22vw, 19rem);
   --transcript-inset: clamp(0.85rem, 4vw, 2rem);
   --motion-fast: 120ms;
   --motion-overlay: 180ms;
@@ -44,11 +43,19 @@ button:disabled {
   outline-offset: -2px;
 }
 
+@property --sidebar-open {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
 .shell {
+  --sidebar-open: 1;
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, var(--sidebar-width)) minmax(0, 1fr);
+  grid-template-columns: minmax(0, calc(var(--sidebar-width) * var(--sidebar-open))) minmax(0, 1fr);
   height: 100dvh;
-  transition: grid-template-columns var(--motion-pane) var(--motion-ease);
+  transition: --sidebar-open var(--motion-pane) var(--motion-ease);
 }
 .sidebar-pane {
   display: flex;
@@ -67,10 +74,44 @@ button:disabled {
   flex: none;
   width: var(--sidebar-width);
   background: var(--goblin-surface-navigation);
-  border-right: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
 }
 .sidebar-collapsed {
-  grid-template-columns: minmax(0, 0px) minmax(0, 1fr);
+  --sidebar-open: 0;
+}
+.sidebar-resize {
+  position: absolute;
+  grid-area: 1 / 2;
+  inset-block: 0;
+  left: 0;
+  z-index: 10;
+  width: 14px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.sidebar-resize::before {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--line) 70%, transparent);
+  content: '';
+  transition: background-color 100ms, width 100ms;
+}
+.sidebar-resize:hover::before {
+  width: 2px;
+  background: rgb(var(--goblin-accent-rgb) / 0.6);
+}
+.sidebar-resize:is(:focus-visible, [data-dragging])::before {
+  width: 2px;
+  background: rgb(var(--goblin-accent-rgb));
+}
+.shell:has(.sidebar-resize[data-dragging]) {
+  user-select: none;
 }
 
 .sidebar-heading,
@@ -1265,7 +1306,6 @@ button:disabled {
   .sidebar {
     position: relative;
     width: 100%;
-    border-right: 0;
     background: var(--goblin-surface-canvas);
   }
   .sidebar > .load-status {

@@ -66,6 +66,7 @@ export const ja = {
   loadMore: 'さらに読み込む',
   showSidebar: 'サイドバーを表示',
   hideSidebar: 'サイドバーを非表示',
+  resizeSidebar: 'サイドバーの幅を調整',
   conversationTitle: '会話タイトル',
   saveTitle: 'タイトルを保存',
   cancelRename: '名前の変更をキャンセル',
