@@ -17,15 +17,15 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
-    "@lucide/vue": "1.81.0",
+    "@lucide/vue": "1.84.0",
     "execa": "10.2.1",
-    "hono": "4.13.22",
+    "hono": "4.13.23",
     "markstream-vue": "2.0.33",
-    "pinia": "^4.1.0",
-    "reka-ui": "2.11.0",
+    "pinia": "4.1.0",
+    "reka-ui": "2.12.0",
     "vue": "3.5.46",
     "vue-i18n": "11.4.24",
-    "vue-router": "5.5.1"
+    "vue-router": "5.5.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
@@ -33,6 +33,6 @@
     "@vitejs/plugin-vue-jsx": "5.1.6",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   }
 }
