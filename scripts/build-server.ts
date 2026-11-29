@@ -1,5 +1,8 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { os } from '../package.json'
+
+if (!os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')
 
 const root = resolve(import.meta.dirname, '..')
 process.chdir(root)
@@ -7,7 +10,7 @@ process.chdir(root)
 const webIndex = await stat('dist/web/index.html').catch(() => null)
 if (!webIndex?.isFile()) throw new Error('Build the frontend first with bun run build:web')
 
-const executable = process.platform === 'win32' ? 'dist/code-inbox.exe' : 'dist/code-inbox'
+const executable = 'dist/code-inbox'
 const result = await Bun.build({
   entrypoints: ['src/server/cli.ts'],
   target: 'bun',

@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { version } from '../../package.json'
+import { os, version } from '../../package.json'
 
 const help = `Code Inbox — Browser chat for Codex
 
@@ -51,6 +51,8 @@ async function runCli([command, ...args]: string[]) {
     console.log(serveHelp)
     return
   }
+
+  if (!os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')
 
   for (const [option, variable] of [
     ['host', 'INBOX_HOST'],

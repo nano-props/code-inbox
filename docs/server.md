@@ -2,9 +2,9 @@
 
 ## Runtime
 
-`bun run build` creates `dist/code-inbox` (`dist/code-inbox.exe` on Windows) for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to a directory on the server’s PATH and run `code-inbox serve`. Bun and the repository files are only needed to build it.
+The server supports modern Linux and macOS. `bun run build` creates `dist/code-inbox` for the build machine’s platform. It contains the Hono server and Vue frontend. Copy it to a directory on the server’s PATH and run `code-inbox serve`. Bun and the repository files are only needed to build it.
 
-On Linux and macOS, `./serve.sh` builds and launches the binary. The script forwards arguments to `code-inbox serve` and uses the directory you run it from as the default workspace on first launch.
+`./serve.sh` builds and launches the binary. The script forwards arguments to `code-inbox serve` and uses the directory you run it from as the default workspace on first launch.
 
 The server launches one Codex App Server through Execa and exchanges JSON-RPC messages over stdio. The Vue frontend receives streaming replies and approval requests over server-sent events. Stopping the server with Ctrl+C or SIGTERM stops its App Server child.
 

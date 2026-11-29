@@ -4,18 +4,18 @@ A browser chat for Codex with workspace switching, conversation history, and str
 
 ## Build and run
 
-Build with Bun 1.4.2 or newer. On the machine running Inbox, install a recent Codex CLI,
+Code Inbox supports modern Linux and macOS. Build with Bun 1.4.2 or newer.
+On the machine running Inbox, install a recent Codex CLI,
 make it available on PATH or via `INBOX_CODEX_BIN`, and run `codex login` as the user who will run Inbox.
 
-On Linux and macOS, build and start the server with:
+Run these commands to install dependencies, build, and start the server.
 
 ```sh
 bun install
 ./serve.sh
 ```
 
-On Windows, run `bun install` and `bun run build`, then start the server with `.\dist\code-inbox.exe serve`.
-To start an existing build on Linux or macOS, run `./dist/code-inbox serve`.
+To start an existing build, run `./dist/code-inbox serve`.
 If the binary is on PATH, run `code-inbox serve`.
 Use `code-inbox -h`, `code-inbox serve -h`, or `code-inbox --version` for command information.
 
