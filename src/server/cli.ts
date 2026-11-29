@@ -1,16 +1,17 @@
 import { parseArgs } from 'node:util'
 import { os, version } from '../../package.json'
+import { readSourceCommit } from './build-info.ts'
 
-const help = `Code Inbox — Browser chat for Codex
+declare const __BUILD_COMMIT__: string | null
 
-Usage: code-inbox <command> [options]
+const help = `Usage: code-inbox <command> [options]
 
 Commands:
   serve           Start the server
 
 Options:
   -h, --help      Show help (use code-inbox serve --help for server options)
-  -v, --version   Print the version`
+  -v, --version   Print the version and build hash`
 
 const serveHelp = `Usage: code-inbox serve [options]
 
@@ -32,7 +33,8 @@ async function runCli([command, ...args]: string[]) {
     return
   }
   if (args.length === 0 && (command === '-v' || command === '--version')) {
-    console.log(version)
+    const commit = typeof __BUILD_COMMIT__ === 'undefined' ? readSourceCommit() : __BUILD_COMMIT__
+    console.log(commit ? `${version} (${commit})` : version)
     return
   }
   if (command !== 'serve') throw new Error(`Unknown command or option: ${command}. Run code-inbox --help for usage.`)
