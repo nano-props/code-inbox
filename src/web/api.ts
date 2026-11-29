@@ -1,4 +1,5 @@
 import { AppError, isAppErrorCode } from '../shared/errors.ts'
+import { messageResultHeader } from '../shared/web-routes.ts'
 import { t } from './i18n/index.ts'
 import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
 
@@ -17,7 +18,9 @@ export interface History {
   live: LiveThread
 }
 
-async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+async function request<T>(
+  path: string, body?: object, { signal, trackMessage }: { signal?: AbortSignal; trackMessage?: boolean } = {},
+): Promise<T> {
   const multipart = body instanceof FormData
   const response = await fetch(
     '/api' + path,
@@ -29,19 +32,26 @@ async function request<T>(path: string, body?: object, signal?: AbortSignal): Pr
           body: multipart ? body : JSON.stringify(body),
         },
   ).catch(() => {
-    throw new AppError('networkError')
+    throw new AppError(trackMessage ? 'messageDeliveryUnknown' : 'networkError')
   })
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/auth')) {
       window.dispatchEvent(new Event(unauthorizedEvent))
     }
     const payload = await response.json().catch(() => null)
+    if (trackMessage && (response.status >= 500 || response.status === 408) &&
+      (response.headers.get(messageResultHeader) !== 'known' || typeof payload?.error !== 'string')) {
+      throw new AppError('messageDeliveryUnknown')
+    }
     if (isAppErrorCode(payload?.code)) throw new AppError(payload.code)
     throw new Error(
       typeof payload?.error === 'string' ? payload.error : t('requestFailed', { status: response.status }),
     )
   }
-  return response.json()
+  return response.json().catch((cause) => {
+    if (trackMessage) throw new AppError('messageDeliveryUnknown')
+    throw cause
+  })
 }
 
 const threadPath = (id: string) => '/threads/' + encodeURIComponent(id)
@@ -50,6 +60,10 @@ function inWorkspace(path: string, workspace: string, cursor?: string, archived 
   if (cursor) params.set('cursor', cursor)
   if (archived) params.set('archived', '1')
   return path + '?' + params
+}
+
+function messageRequest(path: string, workspace: string, body?: object) {
+  return request<{ thread: Thread; live: LiveThread }>(inWorkspace(path, workspace), body, { trackMessage: true })
 }
 
 export const api = {
@@ -64,16 +78,16 @@ export const api = {
   models: (workspace: string, provider?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ workspace })
     if (provider) params.set('provider', provider)
-    return request<ModelCatalog>('/models?' + params, undefined, signal)
+    return request<ModelCatalog>('/models?' + params, undefined, { signal })
   },
   events: (workspace: string) => new EventSource('/api' + inWorkspace('/events', workspace)),
   threads: (workspace: string, cursor?: string, archived = false) =>
     request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived)),
   history: (workspace: string, id: string, cursor?: string) =>
     request<History>(inWorkspace(threadPath(id), workspace, cursor)),
-  send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}) => {
+  send: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}, receipt?: string) => {
     if (!files.length) {
-      return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages', workspace), { text, threadId, ...options })
+      return messageRequest('/messages', workspace, { text, threadId, ...options, receipt })
     }
     const { model, effort, approvalPolicy, sandbox } = options
     const body = new FormData()
@@ -83,9 +97,11 @@ export const api = {
     if (effort) body.set('effort', effort)
     if (approvalPolicy) body.set('approvalPolicy', approvalPolicy)
     if (sandbox) body.set('sandbox', sandbox)
+    if (receipt) body.set('receipt', receipt)
     for (const file of files) body.append('files', file)
-    return request<{ thread: Thread; live: LiveThread }>(inWorkspace('/messages/with-attachments', workspace), body)
+    return messageRequest('/messages/with-attachments', workspace, body)
   },
+  messageReceipt: (workspace: string, id: string) => messageRequest('/messages/receipts/' + encodeURIComponent(id), workspace),
   interrupt: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
   rename: (workspace: string, id: string, name: string) =>
     request(inWorkspace(threadPath(id) + '/name', workspace), { name }),

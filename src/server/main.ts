@@ -12,7 +12,7 @@ import { getMimeType } from 'hono/utils/mime'
 import type { SendOptions, ThreadAction } from '../shared/chat.ts'
 import { attachmentLimitError, maxAttachmentBatchBytes } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
-import { conversationRoute, workspaceRoute } from '../shared/web-routes.ts'
+import { conversationRoute, messageResultHeader, workspaceRoute } from '../shared/web-routes.ts'
 import { startCodex } from './codex.ts'
 import { inboxAuth } from './auth.ts'
 import { openAttachmentStore } from './attachments.ts'
@@ -60,6 +60,12 @@ function messageOptions(model: unknown, effort: unknown, approvalPolicy: unknown
   }
   if (sandbox !== undefined && sandbox !== 'danger-full-access') throw new AppError('invalidApprovalPolicy')
   return { model: model?.trim(), effort: effort?.trim(), approvalPolicy, sandbox }
+}
+
+function messageReceiptId(value: unknown) {
+  if (value === undefined) return
+  if (typeof value !== 'string' || !/^[0-9a-f]{32}$/.test(value)) throw new AppError('invalidMessage')
+  return value
 }
 const shutdown = new AbortController()
 let server: ReturnType<typeof serve> | undefined
@@ -181,18 +187,20 @@ if (!shutdown.signal.aborted) {
     return c.json(await chat.history(requestWorkspace(c).path, c.req.param('id'), c.req.query('cursor')))
   })
   app.post('/api/messages', async (c) => {
+    c.header(messageResultHeader, 'known')
     const body = await c.req.json().catch(() => null)
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
     if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
       throw new AppError('invalidMessage')
     }
     const options = messageOptions(body.model, body.effort, body.approvalPolicy, body.sandbox)
-    return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text, [], options))
+    return c.json(await chat.send(requestWorkspace(c).path, body.threadId, text, [], options, messageReceiptId(body.receipt)))
   })
   app.post(attachmentRoute, bodyLimit({
     maxSize: maxAttachmentBatchBytes + 256 * 1024,
     onError: () => { throw new AppError('attachmentsTooLarge', 413) },
   }), async (c) => {
+    c.header(messageResultHeader, 'known')
     const { path } = requestWorkspace(c)
     const body = await c.req.formData().catch(() => null)
     if (!body) throw new AppError('invalidAttachments')
@@ -210,7 +218,13 @@ if (!shutdown.signal.aborted) {
       body.get('model') ?? undefined, body.get('effort') ?? undefined, body.get('approvalPolicy') ?? undefined,
       body.get('sandbox') ?? undefined,
     )
-    return c.json(await chat.send(path, threadId, text.trim(), files, options))
+    return c.json(await chat.send(path, threadId, text.trim(), files, options, messageReceiptId(body.get('receipt') ?? undefined)))
+  })
+  app.get('/api/messages/receipts/:id', async (c) => {
+    c.header(messageResultHeader, 'known')
+    const id = messageReceiptId(c.req.param('id'))
+    if (!id) throw new AppError('invalidMessage')
+    return c.json(await chat.messageReceipt(requestWorkspace(c).path, id))
   })
   app.post('/api/threads/:id/interrupt', async (c) => {
     await chat.interrupt(requestWorkspace(c).path, c.req.param('id'))
@@ -241,13 +255,13 @@ if (!shutdown.signal.aborted) {
     const { id, path } = requestWorkspace(c)
     const signal = AbortSignal.any([c.req.raw.signal, shutdown.signal])
     const encoder = new TextEncoder()
-    const dirty = new Set<string>()
+    const dirty = new Map<string, number>()
     const changedThreads = new Map<string, ThreadAction>()
     let cleanup = () => {}
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const mark = (threadId: string) => {
-          if (chat.workspaceFor(threadId) === path) dirty.add(threadId)
+        const mark = (threadId: string, revision: number) => {
+          if (chat.workspaceFor(threadId) === path) dirty.set(threadId, revision)
         }
         const markChanged = (threadId: string, action: ThreadAction) => {
           dirty.delete(threadId)
@@ -256,8 +270,10 @@ if (!shutdown.signal.aborted) {
         const write = (text: string) => controller.enqueue(encoder.encode(text))
         const timer = setInterval(() => {
           if ((controller.desiredSize ?? 0) <= 0) return
-          for (const threadId of dirty) {
-            write(`data: ${JSON.stringify({ threadId, live: chat.live(threadId) })}\n\n`)
+          for (const [threadId, revision] of dirty) {
+            const live = chat.live(threadId)
+            // A completed snapshot can be evicted before its notification is flushed.
+            write(`data: ${JSON.stringify({ threadId, live: { ...live, revision: Math.max(live.revision, revision) } })}\n\n`)
           }
           dirty.clear()
           for (const [threadId, action] of changedThreads) {

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { LiveThread, Turn } from '../../shared/chat.ts'
+import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import type { History } from '../api.ts'
 import { useInbox } from './inbox.ts'
@@ -73,6 +74,120 @@ test('an older history response cannot overwrite a newer stream snapshot', async
   await Bun.sleep(0)
   expect(store.live.revision).toBe(9)
   expect(store.active).toBe(false)
+})
+
+test('an evicted completion in the event stream reloads the stored turn', async () => {
+  let current = history(1, 0, null, { revision: 1, approvals: [], turn: turn(1, 'inProgress') })
+  const { store, stream } = await openInbox(async () => current)
+  expect(store.active).toBe(true)
+  current = history(1, 1, null)
+  stream.onmessage(new MessageEvent('message', {
+    data: JSON.stringify({ threadId: thread.id, live: { revision: 2, approvals: [] } }),
+  }))
+  await Bun.sleep(0)
+  expect(store.active).toBe(false)
+  expect(store.allTurns.map(({ id, status }) => ({ id, status }))).toEqual([{ id: '1', status: 'completed' }])
+})
+
+test('sending applies remote downgrades and requires a local selection for full access', async () => {
+  const stored = new Map<string, string>()
+  let blockWrites = false
+  const browser = new EventTarget()
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: browser })
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (blockWrites) throw new Error('Quota exceeded')
+        stored.set(key, value)
+      },
+      removeItem: (key: string) => stored.delete(key),
+    },
+  })
+  try {
+    const { store } = await openInbox(async () => history(1, 0, null))
+    const key = 'code-inbox.approval-mode.' + workspace.id
+    const requests: unknown[] = []
+    api.send = async (_workspace, _text, _id, _files, options) => {
+      requests.push(options)
+      return { thread, live: { revision: 0, approvals: [] } }
+    }
+    store.draft = 'sandboxed draft'
+    stored.set(key, 'full-access')
+    await store.send()
+    expect(store.approvalMode).toBe('on-request')
+    expect(requests.at(-1)).toEqual({ approvalPolicy: 'on-request' })
+
+    store.setApprovalMode('full-access')
+    store.draft = 'explicit full access'
+    await store.send()
+    expect(requests.at(-1)).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' })
+
+    // Storage can already contain the second write when the first event is delivered.
+    for (const newValue of [null, 'full-access']) {
+      browser.dispatchEvent(Object.assign(new Event('storage'), { storageArea: localStorage, key, newValue }))
+    }
+    expect(store.approvalMode).toBe('on-request')
+    store.draft = 'after rapid remote changes'
+    await store.send()
+    expect(requests.at(-1)).toEqual({ approvalPolicy: 'on-request' })
+
+    store.setApprovalMode('full-access')
+    store.draft = 'downgraded remotely'
+    stored.delete(key)
+    await store.send()
+    expect(store.approvalMode).toBe('on-request')
+    expect(requests.at(-1)).toEqual({ approvalPolicy: 'on-request' })
+
+    blockWrites = true
+    store.setApprovalMode('never')
+    expect(store.error).toMatchObject({ code: 'approvalModeNotSaved' })
+    store.draft = 'local mode only'
+    await store.send()
+    expect(store.approvalMode).toBe('never')
+    expect(requests.at(-1)).toEqual({ approvalPolicy: 'never' })
+  } finally {
+    inbox?.stop()
+    inbox = undefined
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
+test('an unconfirmed draft checks the original receipt on retry instead of sending again', async () => {
+  const { store } = await openInbox(async () => history(1, 0, null))
+  const receipts: string[] = []
+  const lookups: string[] = []
+  api.send = async (_workspace, text, _id, _files, _options, receipt) => {
+    if (text === 'edited') throw new AppError('previousMessageUnconfirmed')
+    if (!receipt) throw new Error('Missing receipt')
+    receipts.push(receipt)
+    throw new AppError('messageDeliveryUnknown')
+  }
+  api.messageReceipt = async (_workspace, receipt) => {
+    lookups.push(receipt)
+    if (lookups.length === 1) throw new AppError('messageDeliveryUnknown')
+    return { thread, live: { revision: 0, approvals: [] } }
+  }
+  store.draft = 'sample'
+  await store.send()
+  expect(store.draft).toBe('sample')
+  store.draft = 'edited'
+  await store.send()
+  expect(store.error).toMatchObject({ code: 'previousMessageUnconfirmed' })
+  store.draft = 'sample'
+  await store.send()
+  expect(store.draft).toBe('sample')
+  await store.send()
+  expect(receipts).toHaveLength(1)
+  expect(receipts[0]).toMatch(/^[0-9a-f]{32}$/)
+  expect(lookups).toEqual([receipts[0], receipts[0]])
+  expect(store.draft).toBe('')
 })
 
 test('reconnect replaces a disjoint history window and its cursor', async () => {

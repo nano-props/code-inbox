@@ -1,8 +1,33 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { openWorkspaces } from './workspaces.ts'
+
+test('corrupt registries are preserved and a valid empty registry stays empty', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'inbox-workspace-registry-'))
+  const filename = join(temporary, 'workspaces.json')
+  try {
+    for (const contents of ['', '{', 'null']) {
+      await writeFile(filename, contents)
+      await expect(openWorkspaces(temporary, temporary, false)).rejects.toThrow('Invalid workspace registry: ' + filename)
+      expect(await readFile(filename, 'utf8')).toBe(contents)
+    }
+    const duplicate = JSON.stringify([
+      { id: 'same', path: resolve(temporary, 'first') },
+      { id: 'same', path: resolve(temporary, 'second') },
+    ])
+    await writeFile(filename, duplicate)
+    await expect(openWorkspaces(temporary, temporary, false)).rejects.toThrow('Duplicate workspace IDs in registry: ' + filename)
+    expect(await readFile(filename, 'utf8')).toBe(duplicate)
+    await writeFile(filename, '[]')
+    const registry = await openWorkspaces(temporary, temporary, false)
+    expect(registry.catalog().workspaces).toEqual([])
+    expect(registry.catalog().defaultId).toBeNull()
+  } finally {
+    await rm(temporary, { recursive: true, force: true })
+  }
+})
 
 test('moving workspaces preserves workspace IDs and persists the order', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'inbox-workspace-order-'))

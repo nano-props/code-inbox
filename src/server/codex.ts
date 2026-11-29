@@ -28,6 +28,7 @@ export function startCodex(cwd: string) {
     forceKillAfterDelay: 4000,
   })
   const pending = new Map<number, PendingRequest>()
+  const lateRejections = new Map<number, (error: CodexRequestError) => void>()
   const listeners = new Set<(message: Packet) => void>()
   let nextId = 0
   let closed = false
@@ -39,6 +40,7 @@ export function startCodex(cwd: string) {
       request.reject(new Error('Codex App Server exited'))
     }
     pending.clear()
+    lateRejections.clear()
     return result
   })
 
@@ -59,7 +61,12 @@ export function startCodex(cwd: string) {
     }
     if (typeof message.id !== 'number') return
     const request = pending.get(message.id)
-    if (!request) return
+    if (!request) {
+      const reject = lateRejections.get(message.id)
+      lateRejections.delete(message.id)
+      if (reject && message.error) reject(new CodexRequestError(message.error.message))
+      return
+    }
     pending.delete(message.id)
     clearTimeout(request.timer)
     if (message.error) request.reject(new CodexRequestError(message.error.message))
@@ -71,11 +78,18 @@ export function startCodex(cwd: string) {
     child.stdin.write(JSON.stringify(packet) + '\n')
   }
 
-  function request<T>(method: string, params: object): Promise<T> {
+  function request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void): Promise<T> {
     const id = ++nextId
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
+        if (onLateRejection) {
+          lateRejections.set(id, onLateRejection)
+          if (lateRejections.size > 256) {
+            const oldest = lateRejections.keys().next()
+            if (!oldest.done) lateRejections.delete(oldest.value)
+          }
+        }
         reject(new Error(`Codex did not respond to ${method}`))
       }, 30_000)
       pending.set(id, { resolve: (value) => resolve(value as T), reject, timer })

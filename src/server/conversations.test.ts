@@ -19,11 +19,13 @@ async function setup() {
   const methods: string[] = []
   const requests: { method: string; params: object }[] = []
   let turnError: Error | undefined
+  let turnStarted: (() => void) | undefined
+  let lateRejection: ((error: CodexRequestError) => void) | undefined
   let sandbox = { type: 'workspaceWrite' }
   const chat = conversations({
     listeners,
     reply() {},
-    async request<T>(method: string, params: object) {
+    async request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void) {
       methods.push(method)
       requests.push({ method, params })
       if (method === 'config/read') {
@@ -55,9 +57,18 @@ async function setup() {
         return { thread, model: 'model' in params ? params.model : undefined, sandbox } as T
       }
       if (method === 'thread/read' || method === 'thread/resume') {
-        return { thread: { ...thread, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
+        const id = 'threadId' in params ? params.threadId : thread.id
+        return { thread: { ...thread, id, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
+      }
+      if (method === 'thread/turns/list') {
+        return { data: [{ ...turn, status: 'completed' }], nextCursor: null } as T
+      }
+      if (method === 'thread/list') {
+        return { data: [], nextCursor: null } as T
       }
       if (method === 'turn/start') {
+        lateRejection = onLateRejection
+        turnStarted?.()
         if (turnError) throw turnError
         if ('sandboxPolicy' in params && params.sandboxPolicy) sandbox = params.sandboxPolicy as typeof sandbox
         return { turn } as T
@@ -68,6 +79,8 @@ async function setup() {
   return {
     chat, methods, requests,
     failTurn: (error: Error | undefined) => { turnError = error },
+    rejectLate: (error: CodexRequestError) => lateRejection?.(error),
+    onTurnStart: (notify: () => void) => { turnStarted = notify },
     emit(packet: Parameters<Codex['reply']>[0]) {
       for (const listener of listeners) listener(packet)
     },
@@ -91,6 +104,28 @@ test('model catalogs follow workspace configuration and include all picker-visib
     { method: 'model/list', params: { modelProvider: 'custom', includeHidden: false, cursor: null } },
     { method: 'model/list', params: { modelProvider: 'custom', includeHidden: false, cursor: 'more' } },
   ])
+})
+
+test('only the latest 128 completed runtimes are kept and active approvals survive eviction', async () => {
+  const { chat, emit } = await setup()
+  const activeId = 'active'
+  await chat.send(thread.cwd, activeId, 'still running')
+  emit({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: activeId, itemId: 'command' } })
+
+  for (let index = 0; index <= 128; index++) {
+    const id = 'completed-' + index
+    await chat.send(thread.cwd, id, 'finish')
+    emit({ method: 'turn/completed', params: { threadId: id, turn: { ...turn, status: 'completed' } } })
+  }
+
+  expect(chat.live('completed-0')).toEqual({ approvals: [], revision: 0 })
+  expect(chat.workspaceFor('completed-0')).toBeUndefined()
+  expect(chat.live('completed-1').turn?.status).toBe('completed')
+  expect(chat.live('completed-128').turn?.status).toBe('completed')
+  expect(chat.live(activeId).turn?.status).toBe('inProgress')
+  expect(chat.live(activeId).approvals).toHaveLength(1)
+  expect((await chat.history(thread.cwd, 'completed-0')).turns[0]?.status).toBe('completed')
+  expect((await chat.send(thread.cwd, 'completed-0', 'resume')).live.turn?.status).toBe('inProgress')
 })
 
 test('models and reasoning effort apply to new and resumed threads', async () => {
@@ -177,10 +212,59 @@ test('a rejection releases attachments, and a full quota rejects before starting
   const files = [new File(['sample'], 'sample.txt')]
   failTurn(new CodexRequestError('Rejected'))
   await expect(chat.send(thread.cwd, undefined, '', files)).rejects.toThrow('Rejected')
+  expect(chat.workspaceFor(thread.id)).toBeUndefined()
   failTurn(undefined)
   await chat.send(thread.cwd, undefined, '', files)
   await expect(chat.send(thread.cwd, undefined, '', files)).rejects.toMatchObject({ code: 'attachmentStorageFull' })
   expect(methods).toEqual(['thread/start', 'turn/start', 'thread/start', 'turn/start'])
+})
+
+test('a message receipt recovers a turn announced before a lost response and deduplicates concurrent sends', async () => {
+  const { chat, methods, failTurn, onTurnStart, emit } = await setup()
+  failTurn(new Error('No RPC response'))
+  onTurnStart(() => emit({
+    method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } },
+  }))
+  const args = [thread.cwd, undefined, 'sample', [], {}, 'first-receipt'] as const
+  const [first, duplicate] = await Promise.all([chat.send(...args), chat.send(...args)])
+  expect(first.live.turn?.status).toBe('completed')
+  expect(duplicate).toEqual(first)
+  expect(await chat.messageReceipt(thread.cwd, 'first-receipt')).toEqual(first)
+  expect(methods).toEqual(['thread/start', 'turn/start'])
+})
+
+test('checking an unconfirmed or missing receipt never starts another turn', async () => {
+  const { chat, methods, failTurn, emit } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(chat.send(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  for (const id of ['uncertain', 'missing']) {
+    await expect(chat.messageReceipt(thread.cwd, id)).rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  }
+  await expect(chat.send(thread.cwd, thread.id, 'another message', [], {}, 'second')).rejects.toMatchObject({
+    code: 'previousMessageUnconfirmed',
+  })
+  expect(methods).toEqual(['thread/start', 'turn/start', 'thread/read'])
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  expect((await chat.messageReceipt(thread.cwd, 'uncertain')).live.turn?.id).toBe(turn.id)
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+  failTurn(undefined)
+  await chat.send(thread.cwd, thread.id, 'another message', [], {}, 'third')
+  expect(methods.slice(-3)).toEqual(['thread/read', 'thread/resume', 'turn/start'])
+})
+
+test('a late Codex rejection resolves the receipt and releases the conversation', async () => {
+  const { chat, failTurn, rejectLate } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(chat.send(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  rejectLate(new CodexRequestError('Rejected after the deadline'))
+  await expect(chat.messageReceipt(thread.cwd, 'uncertain')).rejects.toThrow('Rejected after the deadline')
+  expect(chat.workspaceFor(thread.id)).toBeUndefined()
+  failTurn(undefined)
+  expect((await chat.send(thread.cwd, thread.id, 'another message', [], {}, 'new')).live.turn?.id).toBe(turn.id)
 })
 
 test('progress streams official summary parts and tool status into the finished turn', async () => {

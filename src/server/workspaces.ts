@@ -18,7 +18,12 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
     throw error
   })
-  let entries: Workspace[] = data ? JSON.parse(data) : []
+  let entries: Workspace[]
+  try {
+    entries = data === null ? [] : JSON.parse(data)
+  } catch (cause) {
+    throw new Error('Invalid workspace registry: ' + filename, { cause })
+  }
   if (
     !Array.isArray(entries) ||
     entries.some(
@@ -26,6 +31,9 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     )
   ) {
     throw new Error('Invalid workspace registry: ' + filename)
+  }
+  if (new Set(entries.map(({ id }) => id)).size !== entries.length) {
+    throw new Error('Duplicate workspace IDs in registry: ' + filename)
   }
 
   let queue = Promise.resolve()
@@ -96,7 +104,7 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
     return { workspaces, defaultId: defaultWorkspace()?.id ?? null }
   }
 
-  if (!data) await add(initialPath)
+  if (data === null) await add(initialPath)
   return {
     catalog,
     get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace()),

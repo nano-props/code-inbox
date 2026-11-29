@@ -12,16 +12,23 @@ import { preference, remember } from './preferences.ts'
 
 export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
 const workspaceKey = 'code-inbox.workspace'
+const approvalModePrefix = 'code-inbox.approval-mode.'
+const approvalModeKey = (workspaceId: string) => approvalModePrefix + workspaceId
 const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
 
 interface Draft {
   text: string
   files: File[]
   generation?: GenerationOptions
+  receipt?: { id: string; text: string; files: File[] }
 }
 
 const emptyDraft: Draft = { text: '', files: [] }
 const defaultGeneration: Readonly<GenerationOptions> = {}
+
+function newMessageReceipt() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('')
+}
 
 function inboxLocation(
   workspaceId: string,
@@ -41,8 +48,8 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
-  const workspaceApprovalModes = shallowReactive(new Map<string, ApprovalMode>())
-  const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value) ?? 'on-request')
+  const workspaceApprovalModes = shallowReactive(new Map<string, { mode: ApprovalMode; saved: string | null }>())
+  const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value)?.mode ?? 'on-request')
   let currentCatalog: WorkspaceCatalog | undefined
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
@@ -210,7 +217,34 @@ export const useInbox = defineStore('inbox', () => {
     })
   }
 
+  function applyStoredApprovalMode(id: string, saved: string | null) {
+    const current = workspaceApprovalModes.get(id)
+    if (current?.saved === saved) return current.mode
+    const storedMode = saved === 'never' || saved === 'full-access' ? saved : 'on-request'
+    // A persisted choice can be restored on load. An open tab must opt into an elevation itself.
+    const mode = current && storedMode === 'full-access' ? current.mode : storedMode
+    workspaceApprovalModes.set(id, { mode, saved })
+    if (mode !== storedMode && id === activeWorkspaceId.value) error.value = new AppError('approvalModeChanged')
+    return mode
+  }
+
+  function syncApprovalMode(id: string) {
+    return applyStoredApprovalMode(id, preference(approvalModeKey(id), workspaceApprovalModes.get(id)?.saved))
+  }
+
+  function syncApprovalStorage(event: StorageEvent) {
+    if (event.storageArea !== localStorage) return
+    if (event.key === null) {
+      for (const id of workspaceApprovalModes.keys()) applyStoredApprovalMode(id, null)
+      return
+    }
+    if (!event.key.startsWith(approvalModePrefix)) return
+    const id = event.key.slice(approvalModePrefix.length)
+    if (workspaceApprovalModes.has(id)) applyStoredApprovalMode(id, event.newValue)
+  }
+
   function activateWorkspace(id: string, thread: string | null) {
+    if (id) syncApprovalMode(id)
     activeWorkspaceId.value = id
     remember(workspaceKey, id)
     void openThread(thread)
@@ -232,22 +266,34 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function updateCatalog(catalog: WorkspaceCatalog) {
+    const previousWorkspaces = workspaces.value
     workspaces.value = catalog.workspaces
     currentCatalog = catalog
     const open = new Set(catalog.workspaces.map((entry) => entry.id))
     for (const key of drafts.keys()) {
       if (!open.has(key.slice(0, key.indexOf('/')))) drafts.delete(key)
     }
-    for (const id of workspaceApprovalModes.keys()) {
-      if (!open.has(id)) workspaceApprovalModes.delete(id)
+    for (const { id } of previousWorkspaces) {
+      if (open.has(id)) continue
+      workspaceApprovalModes.delete(id)
+      remember(approvalModeKey(id), null)
+    }
+    for (const { id } of catalog.workspaces) {
+      if (!workspaceApprovalModes.has(id)) syncApprovalMode(id)
     }
   }
 
   function setApprovalMode(mode: ApprovalMode) {
     const id = activeWorkspaceId.value
     if (!id || active.value || draftSending.value || loading.value) return
-    if (mode === 'on-request') workspaceApprovalModes.delete(id)
-    else workspaceApprovalModes.set(id, mode)
+    const saved = mode === 'on-request' ? null : mode
+    const written = remember(approvalModeKey(id), saved)
+    const lastSaved = written ? saved : workspaceApprovalModes.get(id)?.saved ?? null
+    workspaceApprovalModes.set(id, { mode, saved: lastSaved })
+    if (!written) error.value = new AppError('approvalModeNotSaved')
+    else if (error.value instanceof AppError && ['approvalModeChanged', 'approvalModeNotSaved'].includes(error.value.code)) {
+      error.value = null
+    }
   }
 
   async function closeWorkspace(id: string) {
@@ -317,7 +363,10 @@ export const useInbox = defineStore('inbox', () => {
     const files = original.files
     const id = selectedId.value
     const workspaceId = activeWorkspaceId.value
-    const mode = approvalMode.value
+    const previousReceipt = original.receipt
+    const retry = previousReceipt?.text === text && previousReceipt.files === files
+    const receipt = retry ? previousReceipt.id : newMessageReceipt()
+    const mode = syncApprovalMode(workspaceId)
     const options: SendOptions = {
       ...original.generation,
       approvalPolicy: mode === 'full-access' ? 'never' : mode,
@@ -333,7 +382,9 @@ export const useInbox = defineStore('inbox', () => {
     drafts.delete(key)
     error.value = null
     try {
-      const result = await api.send(workspaceId, text, id ?? undefined, files, options)
+      const result = await (retry
+        ? api.messageReceipt(workspaceId, receipt)
+        : api.send(workspaceId, text, id ?? undefined, files, options, receipt))
       if (run !== lifecycle) return
       if (
         !id &&
@@ -360,8 +411,11 @@ export const useInbox = defineStore('inbox', () => {
       if (workspaceId === activeWorkspaceId.value) syncList()
     } catch (cause) {
       if (run === lifecycle && workspaces.value.some((entry) => entry.id === workspaceId)) {
-        saveDraft(key, original)
-        if (currentDraftKey.value === key) error.value = asError(cause)
+        const failure = asError(cause)
+        const unknown = failure instanceof AppError && failure.code === 'messageDeliveryUnknown'
+        const draftReceipt = unknown ? { id: receipt, text, files } : retry ? undefined : previousReceipt
+        saveDraft(key, { ...original, receipt: draftReceipt })
+        if (currentDraftKey.value === key) error.value = failure
       }
     } finally {
       if (run === lifecycle) {
@@ -435,7 +489,9 @@ export const useInbox = defineStore('inbox', () => {
       if (payload.threadId === selectedId.value && payload.live.revision >= live.value.revision) {
         const previous = live.value.turn
         acceptLive(payload.live)
-        if (previous?.status === 'inProgress' && previous.id !== payload.live.turn?.id) void refreshCurrent()
+        if (!payload.live.turn || (previous?.status === 'inProgress' && previous.id !== payload.live.turn.id)) {
+          void refreshCurrent()
+        }
       }
       if (payload.live.turn?.status !== 'inProgress') syncList()
     }
@@ -480,6 +536,7 @@ export const useInbox = defineStore('inbox', () => {
     const previousCatalog = currentCatalog
     router = appRouter
     stopRoute = watch(appRouter.currentRoute, applyRoute)
+    if (typeof window !== 'undefined') window.addEventListener('storage', syncApprovalStorage)
     try {
       const catalog = await api.workspaces()
       if (run !== lifecycle || currentCatalog !== previousCatalog) return
@@ -499,6 +556,7 @@ export const useInbox = defineStore('inbox', () => {
     clearTimeout(listTimer)
     stopRoute?.()
     stopRoute = undefined
+    if (typeof window !== 'undefined') window.removeEventListener('storage', syncApprovalStorage)
     router = undefined
     activeWorkspaceId.value = ''
     workspaceApprovalModes.clear()

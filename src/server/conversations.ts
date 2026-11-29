@@ -7,6 +7,7 @@ import { messagePreview, readAttachmentText } from './attachments.ts'
 import type { AttachmentStore, TextElement } from './attachments.ts'
 import { CodexRequestError } from './codex.ts'
 import type { Codex } from './codex.ts'
+import { createMessageReceipts, UnconfirmedMessage } from './message-receipts.ts'
 
 interface CodexItem extends CodexActivityItem {
   text?: string
@@ -36,6 +37,8 @@ interface ThreadSettings {
   reasoningEffort?: string | null
   sandbox?: { type: string }
 }
+
+const completedRuntimeLimit = 128
 
 function chatMessage(item: CodexItem): Message | undefined {
   if (item.type === 'agentMessage') {
@@ -77,7 +80,8 @@ function chatTurn(turn: CodexTurn): Turn {
 export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'reply'>, attachments: AttachmentStore) {
   const uploadDir = attachments.directory
   const runtimes = new Map<string, LiveThread>()
-  const subscribers = new Set<(threadId: string) => void>()
+  const completedRuntimes = new Set<string>()
+  const subscribers = new Set<(threadId: string, revision: number) => void>()
   const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
   const approvals = new Map<string, { id: string | number; threadId: string; itemId: string }>()
   const fileChanges = new Map<string, Map<string, FileChange[]>>()
@@ -86,6 +90,9 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   // The first turn can be live before Codex exposes it through stored history.
   const freshThreads = new Map<string, Thread>()
   const managed = new Map<string, string>()
+  const receipts = createMessageReceipts((id) => {
+    if (!runtimes.has(id) && !starting.has(id)) managed.delete(id)
+  })
   let revision = 0
   const changeNotifications = new Map<string, ThreadAction>([
     ['thread/archived', 'archive'],
@@ -96,9 +103,28 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     return runtimes.get(threadId) ?? { approvals: [], revision: 0 }
   }
 
+  function pruneCompletedRuntimes() {
+    for (const threadId of completedRuntimes) {
+      if (completedRuntimes.size <= completedRuntimeLimit) break
+      // Keep a fast completion available until its turn/start response is handled.
+      if (starting.has(threadId) || receipts.isUnconfirmed(threadId)) continue
+      completedRuntimes.delete(threadId)
+      runtimes.delete(threadId)
+      freshThreads.delete(threadId)
+      fileChanges.delete(threadId)
+      managed.delete(threadId)
+    }
+  }
+
   function update(threadId: string, state: Omit<LiveThread, 'revision'>) {
-    runtimes.set(threadId, { ...state, revision: ++revision })
-    for (const notify of subscribers) notify(threadId)
+    const snapshot = { ...state, revision: ++revision }
+    runtimes.set(threadId, snapshot)
+    completedRuntimes.delete(threadId)
+    if (state.turn && state.turn.status !== 'inProgress' && !state.approvals.length) {
+      completedRuntimes.add(threadId)
+    }
+    for (const notify of subscribers) notify(threadId, snapshot.revision)
+    pruneCompletedRuntimes()
   }
 
   function updateMessage(threadId: string, turnId: string, message: Message, append = false) {
@@ -201,9 +227,11 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       if (change !== 'unarchive') {
         for (const approval of live(threadId).approvals) approvals.delete(approval.id)
         runtimes.delete(threadId)
+        completedRuntimes.delete(threadId)
         fileChanges.delete(threadId)
         freshThreads.delete(threadId)
         managed.delete(threadId)
+        receipts.forgetThread(threadId)
       }
       for (const notify of threadChanges) notify(threadId, change)
       return
@@ -211,9 +239,11 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     if (!managed.has(threadId)) return
     switch (method) {
       case 'turn/started':
+        receipts.confirmTurn(threadId, event.turn.id)
         update(threadId, { ...live(threadId), turn: chatTurn(event.turn) })
         break
       case 'turn/completed': {
+        receipts.confirmTurn(threadId, event.turn.id)
         freshThreads.delete(threadId)
         fileChanges.delete(threadId)
         const state = live(threadId)
@@ -271,7 +301,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         break
       case 'thread/status/changed':
       case 'thread/name/updated':
-        for (const notify of subscribers) notify(threadId)
+        for (const notify of subscribers) notify(threadId, live(threadId).revision)
         break
     }
   })
@@ -310,7 +340,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     }
   }
 
-  async function send(
+  async function startMessage(
     workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
     { model, effort, approvalPolicy = 'on-request', sandbox }: SendOptions = {},
   ) {
@@ -324,10 +354,12 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       const id = existingThread.id
       if (changing.has(id)) throw new AppError('threadChanging')
       if (starting.has(id) || live(id).turn?.status === 'inProgress') throw new AppError('replyRunning', 502)
+      if (receipts.isUnconfirmed(id)) throw new AppError('previousMessageUnconfirmed')
       starting.add(id)
     }
 
     let thread = existingThread
+    const wasManaged = existingThread ? managed.has(existingThread.id) : false
     let threadSandbox: ThreadSettings['sandbox']
     let discard: (() => Promise<void>) | undefined
     let turnRequested = false
@@ -359,33 +391,66 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         starting.add(thread.id)
         managed.set(thread.id, workspace)
       }
+      const targetThread = thread
       const inheritedEffort = existingThread && (!model || model === thread.model) ? thread.reasoningEffort : undefined
       // A resumed live thread can retain the previous turn's sandbox.
       const sandboxPolicy = fullAccess
         ? { type: 'dangerFullAccess' }
         : threadSandbox?.type === 'dangerFullAccess' ? await workspaceSandboxPolicy(workspace) : undefined
+      const previousTurnId = live(targetThread.id).turn?.id
+      let unconfirmed: UnconfirmedMessage | undefined
       turnRequested = true
-      const { turn } = await codex.request<{ turn: CodexTurn }>('turn/start', {
-        threadId: thread.id, input: prepared.input,
+      const result = await codex.request<{ turn: CodexTurn }>('turn/start', {
+        threadId: targetThread.id, input: prepared.input,
         model: existingThread ? model ?? thread.model : undefined,
         effort: effort ?? inheritedEffort,
         approvalPolicy: options.approvalPolicy,
         sandboxPolicy,
+      }, (error) => {
+        if (!unconfirmed || !receipts.rejectUnconfirmed(unconfirmed, error)) return
+        if (!wasManaged && !runtimes.has(targetThread.id) && !starting.has(targetThread.id)) managed.delete(targetThread.id)
+        void discard?.().catch(() => {})
+      }).catch((error: unknown) => {
+        if (error instanceof CodexRequestError) throw error
+        const observed = live(targetThread.id).turn
+        if (!observed || observed.id === previousTurnId) {
+          unconfirmed = new UnconfirmedMessage(targetThread, previousTurnId)
+          throw unconfirmed
+        }
       })
       if (existingThread && model && model !== thread.model) thread.reasoningEffort = undefined
       if (existingThread && model) thread.model = model
       if (effort) thread.reasoningEffort = effort
       const state = live(thread.id)
-      if (state.turn?.id !== turn.id) update(thread.id, { ...state, turn: chatTurn(turn) })
+      if (result && state.turn?.id !== result.turn.id) update(thread.id, { ...state, turn: chatTurn(result.turn) })
       return { thread, live: live(thread.id) }
     } catch (error) {
-      // A timeout or transport failure may occur after Codex accepted the turn.
-      if (!turnRequested || error instanceof CodexRequestError) await discard?.().catch(() => {})
+      if (!turnRequested || error instanceof CodexRequestError) {
+        await discard?.().catch(() => {})
+        if (thread && !wasManaged && !runtimes.has(thread.id)) managed.delete(thread.id)
+      }
       if (thread && !existingThread) freshThreads.delete(thread.id)
       throw error
     } finally {
       if (thread) starting.delete(thread.id)
+      pruneCompletedRuntimes()
     }
+  }
+
+  async function messageReceipt(workspace: string, id: string) {
+    const thread = await receipts.read(workspace, id)
+    return { thread, live: live(thread.id) }
+  }
+
+  async function send(
+    workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
+    options: SendOptions = {}, receiptId?: string,
+  ) {
+    if (!receiptId) return startMessage(workspace, threadId, text, files, options)
+    const thread = await receipts.submit(workspace, receiptId, async () =>
+      (await startMessage(workspace, threadId, text, files, options)).thread,
+    )
+    return { thread, live: live(thread.id) }
   }
 
   return {
@@ -444,6 +509,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       return { thread, turns: page.data.map(chatTurn), nextCursor: page.nextCursor, live: live(threadId), archived }
     },
     send,
+    messageReceipt,
     async interrupt(workspace: string, threadId: string) {
       if (managed.get(threadId) !== workspace) return
       const turn = live(threadId).turn

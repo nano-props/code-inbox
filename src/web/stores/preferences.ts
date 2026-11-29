@@ -19,19 +19,21 @@ const paletteKey = 'code-inbox.palette'
 const sidebarKey = 'code-inbox.sidebar'
 const languageKey = 'code-inbox.language'
 
-export function preference(key: string) {
+export function preference(key: string, fallback: string | null = null) {
   try {
     return localStorage.getItem(key)
   } catch {
-    return null
+    return fallback
   }
 }
 
-export function remember(key: string, value: string) {
+export function remember(key: string, value: string | null) {
   try {
-    localStorage.setItem(key, value)
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+    return true
   } catch {
-    // Preferences still apply for this page when browser storage is unavailable.
+    return false
   }
 }
 
