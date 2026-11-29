@@ -22,7 +22,7 @@ Options (override the corresponding environment variable):
   -h, --help           Show this help
 
 Additional environment variables:
-  INBOX_PASSWORD                 Login password (default: generated at startup)
+  INBOX_PASSWORD                 Login password (default: stored in the data directory)
   INBOX_CODEX_BIN                Codex executable (default: codex on PATH)
   INBOX_ATTACHMENT_STORAGE_MIB   Total attachment quota in MiB (default: 1024)`
 

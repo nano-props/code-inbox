@@ -24,21 +24,22 @@ code-inbox serve --port 4320 --workspace /path/to/project
 | Setting | Default |
 | --- | --- |
 | `INBOX_WORKSPACE` | Optional initial workspace. Defaults to the startup directory on first launch. |
-| `INBOX_DATA_DIR` | `~/.code-inbox`. Stores `workspaces.json` and uploaded message attachments. |
+| `INBOX_DATA_DIR` | `~/.code-inbox`. Stores `workspaces.json`, `password`, and uploaded message attachments. |
 | `INBOX_ATTACHMENT_STORAGE_MIB` | `1024`. Total attachment quota per server data directory, in MiB. |
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
 | `INBOX_CODEX_BIN` | `codex` from PATH |
-| `INBOX_PASSWORD` | A random password generated at every startup when unset or empty. |
+| `INBOX_PASSWORD` | The password stored in the data directory when unset or empty. |
 
 ## Authentication and HTTPS
 
-Sign in through the Code Inbox login page. When `INBOX_PASSWORD` is unset or empty, the server
-generates a new random password and prints it in the startup log. Set
-`INBOX_PASSWORD` to reuse the same password across restarts. Configured passwords are never logged.
+Sign in through the Code Inbox login page. A nonempty `INBOX_PASSWORD` takes precedence over the
+`password` file in the data directory. When the environment variable is unset or empty and the file
+is missing, the server generates a random password, saves it with permissions `0600`, and prints
+it in the startup log. Later starts reuse the saved password. Only newly generated passwords are logged.
 The browser stores a signed HttpOnly cookie for up to 24 hours. The server verifies the cookie
 using the current password on every request. The cookie remains valid across restarts when
-`INBOX_PASSWORD` stays the same. Signing out clears the cookie in that browser. A copy of the
+the active password stays the same. Signing out clears the cookie in that browser. A copy of the
 cookie remains valid until it expires or the server password changes.
 API clients can send `Authorization: Bearer <password>`.
 

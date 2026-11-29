@@ -11,7 +11,7 @@ bun install
 ./serve.sh
 ```
 
-Open [http://127.0.0.1:4310](http://127.0.0.1:4310) and sign in with the password from the startup log or the one you set in `INBOX_PASSWORD`.
+Open [http://127.0.0.1:4310](http://127.0.0.1:4310) and sign in with `INBOX_PASSWORD` if you set it, or read the saved password from `~/.code-inbox/password` by default. The server also prints a newly generated password in the startup log.
 
 ## Development
 

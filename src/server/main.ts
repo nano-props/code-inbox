@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
@@ -18,6 +17,7 @@ import { inboxAuth } from '#/server/auth.ts'
 import { openAttachmentStore } from '#/server/attachments.ts'
 import { conversations } from '#/server/conversations.ts'
 import { conversationEvents } from '#/server/conversation-events.ts'
+import { loadLoginPassword } from '#/server/login-password.ts'
 import { openWorkspaces, workspacePath } from '#/server/workspaces.ts'
 
 const host = process.env.INBOX_HOST || '127.0.0.1'
@@ -27,8 +27,6 @@ if (!/^\d+$/.test(portInput) || port < 1 || port > 65535) {
   throw new Error('Port must be an integer from 1 to 65535 (--port or INBOX_PORT)')
 }
 
-const configuredPassword = process.env.INBOX_PASSWORD
-const password = configuredPassword || randomBytes(24).toString('base64url')
 const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
 const dataDir = resolve(process.env.INBOX_DATA_DIR || resolve(homedir(), '.code-inbox'))
 const attachmentStorageMiB = Number(process.env.INBOX_ATTACHMENT_STORAGE_MIB ?? '1024')
@@ -45,6 +43,7 @@ const registry = await openWorkspaces(
   workspace,
   Boolean(process.env.INBOX_WORKSPACE),
 )
+const { password, generated: generatedPassword } = await loadLoginPassword(dataDir, process.env.INBOX_PASSWORD)
 const app = new Hono()
 const auth = inboxAuth(password)
 const attachments = await openAttachmentStore(resolve(dataDir, 'uploads'), attachmentStorageBytes)
@@ -283,7 +282,7 @@ if (!shutdown.signal.aborted) {
 
   server = serve({ hostname: host, port, fetch: app.fetch }, () => {
     console.log(`code-inbox listening on http://${host}:${port} · ${workspace}`)
-    if (!configuredPassword) console.log(`Generated login password: ${password}`)
+    if (generatedPassword) console.log(`Generated login password: ${password}`)
   })
   server.once('error', (error) => {
     console.error(error)
