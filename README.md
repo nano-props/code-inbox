@@ -1,20 +1,20 @@
 # Code Inbox
 
-在浏览器里使用 Codex。切换工作区，随时回到之前的对话。
+Codex, right in your browser. Switch workspaces and pick up where you left off.
 
-## 快速开始
+## Quick start
 
-需要 Linux 或 macOS、Bun 1.4.5 或更新版本，以及较新版本的 Codex CLI。启动前先运行 `codex login`。
+Code Inbox runs on Linux and macOS. Install Bun 1.4.5 or later and a recent Codex CLI, then run `codex login`.
 
 ```sh
 bun install
 ./serve.sh
 ```
 
-打开 [http://127.0.0.1:4310](http://127.0.0.1:4310)，用启动日志里的密码或自设的 `INBOX_PASSWORD` 登录。
+Open [http://127.0.0.1:4310](http://127.0.0.1:4310) and sign in with the password from the startup log or the one you set in `INBOX_PASSWORD`.
 
-## 本地开发
+## Development
 
-运行 `bun run dev`，打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。
+Run `bun run dev` and open [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
-[使用指南](docs/usage.md) · [服务端指南](docs/server.md)
+[User guide](docs/usage.md) · [Server guide](docs/server.md)
