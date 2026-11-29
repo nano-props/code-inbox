@@ -102,6 +102,7 @@ export type Approval = {
 export interface LiveThread {
   revision: number
   turn?: Turn
+  turnReceiptId?: string
   approvals: Approval[]
 }
 

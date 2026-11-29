@@ -81,14 +81,80 @@ test('a new conversation finishing after the user returns to the list does not r
   api.send = () => sent.promise
   store.draft = 'new conversation'
   const sending = store.send()
+  expect(store.outgoingMessage?.sending).toBe(true)
 
   await store.showConversationList()
+  expect(store.outgoingMessage).toBeUndefined()
   sent.resolve({ thread: created, live: { revision: 0, approvals: [] } })
   await sending
 
   expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
   expect(store.selectedId).toBeNull()
   expect(store.threads).toContainEqual(created)
+})
+
+test('a sent message stays visible when opening and revisiting its conversation before stored input arrives', async () => {
+  const created = { ...thread, id: 'created' }
+  const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
+  const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.send>>>()
+  const read = Promise.withResolvers<History>()
+  const { store } = await openInbox(() => read.promise, '/workspaces/work/new')
+  api.send = () => sent.promise
+  store.draft = 'new conversation'
+  const sending = store.send()
+  const local = store.outgoingMessage?.message
+  expect(local?.text).toBe('new conversation')
+  expect(store.outgoingMessage?.sending).toBe(true)
+
+  sent.resolve({ thread: created, turnId: started.turn.id, live: started })
+  await sending
+  expect(store.selectedId).toBe(created.id)
+  expect(store.loading).toBe(true)
+  expect(store.outgoingMessage?.message).toBe(local)
+  expect(store.outgoingMessage).toMatchObject({ turnId: '1', sending: false })
+
+  await store.newConversation()
+  expect(store.outgoingMessage).toBeUndefined()
+  await store.openConversation(created.id)
+  expect(store.outgoingMessage?.message).toBe(local)
+
+  const userMessage = { id: 'stored', role: 'user', text: 'new conversation' } as const
+  read.resolve({
+    ...history(1, 0, null, started), thread: created,
+    turns: [{ ...started.turn, messages: [userMessage] }],
+  })
+  await Bun.sleep(0)
+  expect(store.outgoingMessage).toBeUndefined()
+  expect(store.allTurns[0]?.messages).toEqual([userMessage])
+})
+
+test('only live input for the same receipt replaces the sending bubble before confirmation', async () => {
+  const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.send>>>()
+  const { store, stream } = await openInbox(async () => history(1, 0, null))
+  let receipt: string | undefined
+  api.send = (_workspace, _text, _id, _files, _options, id) => {
+    receipt = id
+    return sent.promise
+  }
+  store.draft = 'same text'
+  const sending = store.send()
+  const input = { id: 'input', role: 'user', text: 'same text' } as const
+  const publish = (live: LiveThread) => stream.onmessage(new MessageEvent('message', {
+    data: JSON.stringify({ threadId: thread.id, live }),
+  }))
+
+  publish({ revision: 1, approvals: [], turnReceiptId: 'other-receipt', turn: { ...turn(1), messages: [input] } })
+  expect(store.outgoingMessage).toMatchObject({ sending: true, message: { text: input.text } })
+
+  const own = {
+    revision: 2, approvals: [], turnReceiptId: receipt,
+    turn: { ...turn(2, 'inProgress'), messages: [{ ...input, id: 'own-input' }] },
+  }
+  publish(own)
+  expect(store.outgoingMessage).toBeUndefined()
+  sent.resolve({ thread, turnId: '2', live: own })
+  await sending
+  expect(store.outgoingMessage).toBeUndefined()
 })
 
 test('a created conversation is selected only after the router accepts its URL', async () => {
@@ -316,4 +382,5 @@ test('a failed send restores its draft even after navigating to a different draf
   expect(store.draft).toBe('  first draft  ')
   expect(store.draftFiles).toEqual([attachment])
   expect(store.draftGeneration).toEqual({ model: 'second', effort: 'high' })
+  expect(store.outgoingMessage).toBeUndefined()
 })

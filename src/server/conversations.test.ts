@@ -227,10 +227,17 @@ test('a message receipt recovers a turn announced before a lost response and ded
   }))
   const args = [thread.cwd, undefined, 'sample', [], {}, 'first-receipt'] as const
   const [first, duplicate] = await Promise.all([chat.send(...args), chat.send(...args)])
+  expect(first.turnId).toBe(turn.id)
   expect(first.live.turn?.status).toBe('completed')
+  expect(first.live.turnReceiptId).toBe('first-receipt')
   expect(duplicate).toEqual(first)
   expect(await chat.messageReceipt(thread.cwd, 'first-receipt')).toEqual(first)
   expect(methods).toEqual(['thread/start', 'turn/start'])
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn: { ...turn, id: 'another-turn' } } })
+  const receipt = await chat.messageReceipt(thread.cwd, 'first-receipt')
+  expect(receipt.turnId).toBe(turn.id)
+  expect(receipt.live.turn?.id).toBe('another-turn')
+  expect(receipt.live.turnReceiptId).toBeUndefined()
 })
 
 test('checking an unconfirmed or missing receipt never starts another turn', async () => {
@@ -247,7 +254,7 @@ test('checking an unconfirmed or missing receipt never starts another turn', asy
   })
   expect(methods).toEqual(['thread/start', 'turn/start', 'thread/read'])
   emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
-  expect((await chat.messageReceipt(thread.cwd, 'uncertain')).live.turn?.id).toBe(turn.id)
+  expect(await chat.messageReceipt(thread.cwd, 'uncertain')).toMatchObject({ turnId: turn.id, live: { turn: { id: turn.id } } })
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
   failTurn(undefined)
   await chat.send(thread.cwd, thread.id, 'another message', [], {}, 'third')

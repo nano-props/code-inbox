@@ -7,7 +7,8 @@ export class UnconfirmedMessage extends AppError {
   }
 }
 
-type Receipt = { pending: Promise<Thread> } | { thread: Thread } | { error: unknown }
+type AcceptedMessage = { thread: Thread; turnId: string }
+type Receipt = { pending: Promise<AcceptedMessage> } | AcceptedMessage | { error: unknown }
 const recentReceiptLimit = 256
 
 export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) => void) {
@@ -32,17 +33,17 @@ export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) =
     if (!receipt) throw new AppError('messageDeliveryUnknown', 502)
     if ('pending' in receipt) return receipt.pending
     if ('error' in receipt) throw receipt.error
-    return receipt.thread
+    return receipt
   }
 
-  function submit(workspace: string, id: string, dispatch: () => Promise<Thread>) {
+  function submit(workspace: string, id: string, dispatch: () => Promise<AcceptedMessage>) {
     const key = keyFor(workspace, id)
     const existing = receipts.get(key)
     if (existing) return result(existing)
     const pending = Promise.resolve().then(dispatch).then(
-      (thread) => {
-        settle(key, { thread })
-        return thread
+      (accepted) => {
+        settle(key, accepted)
+        return accepted
       },
       (error: unknown) => {
         settle(key, { error })
@@ -67,7 +68,7 @@ export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) =
     isUnconfirmed: (threadId: string) => Boolean(unconfirmed(threadId)),
     confirmTurn(threadId: string, turnId: string) {
       const entry = unconfirmed(threadId)
-      if (entry && entry.error.previousTurnId !== turnId) receipts.set(entry.key, { thread: entry.error.thread })
+      if (entry && entry.error.previousTurnId !== turnId) receipts.set(entry.key, { thread: entry.error.thread, turnId })
     },
     rejectUnconfirmed(expected: UnconfirmedMessage, error: Error) {
       const entry = unconfirmed(expected.thread.id)

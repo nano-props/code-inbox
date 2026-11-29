@@ -63,7 +63,7 @@ function inWorkspace(path: string, workspace: string, cursor?: string, archived 
 }
 
 function messageRequest(path: string, workspace: string, body?: object) {
-  return request<{ thread: Thread; live: LiveThread }>(inWorkspace(path, workspace), body, { trackMessage: true })
+  return request<{ thread: Thread; turnId?: string; live: LiveThread }>(inWorkspace(path, workspace), body, { trackMessage: true })
 }
 
 export const api = {

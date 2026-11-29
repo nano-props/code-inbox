@@ -85,7 +85,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
   const approvals = new Map<string, { id: string | number; threadId: string; itemId: string }>()
   const fileChanges = new Map<string, Map<string, FileChange[]>>()
-  const starting = new Set<string>()
+  const starting = new Map<string, { id: string; previousTurnId?: string } | undefined>()
   const changing = new Set<string>()
   // The first turn can be live before Codex exposes it through stored history.
   const freshThreads = new Map<string, Thread>()
@@ -117,7 +117,13 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   }
 
   function update(threadId: string, state: Omit<LiveThread, 'revision'>) {
-    const snapshot = { ...state, revision: ++revision }
+    const previous = live(threadId)
+    const startingReceipt = starting.get(threadId)
+    const turnId = state.turn?.id
+    const turnReceiptId = turnId === previous.turn?.id
+      ? previous.turnReceiptId
+      : turnId !== startingReceipt?.previousTurnId ? startingReceipt?.id : undefined
+    const snapshot = { ...state, turnReceiptId, revision: ++revision }
     runtimes.set(threadId, snapshot)
     completedRuntimes.delete(threadId)
     if (state.turn && state.turn.status !== 'inProgress' && !state.approvals.length) {
@@ -342,7 +348,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
 
   async function startMessage(
     workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
-    { model, effort, approvalPolicy = 'on-request', sandbox }: SendOptions = {},
+    { model, effort, approvalPolicy = 'on-request', sandbox }: SendOptions, receiptId?: string,
   ) {
     const fullAccess = sandbox === 'danger-full-access'
     const options = {
@@ -355,7 +361,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       if (changing.has(id)) throw new AppError('threadChanging')
       if (starting.has(id) || live(id).turn?.status === 'inProgress') throw new AppError('replyRunning', 502)
       if (receipts.isUnconfirmed(id)) throw new AppError('previousMessageUnconfirmed')
-      starting.add(id)
+      starting.set(id, undefined)
     }
 
     let thread = existingThread
@@ -388,7 +394,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         }, uploadDir)
         thread.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
         freshThreads.set(thread.id, thread)
-        starting.add(thread.id)
+        starting.set(thread.id, undefined)
         managed.set(thread.id, workspace)
       }
       const targetThread = thread
@@ -398,9 +404,10 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         ? { type: 'dangerFullAccess' }
         : threadSandbox?.type === 'dangerFullAccess' ? await workspaceSandboxPolicy(workspace) : undefined
       const previousTurnId = live(targetThread.id).turn?.id
+      if (receiptId) starting.set(targetThread.id, { id: receiptId, previousTurnId })
       let unconfirmed: UnconfirmedMessage | undefined
       turnRequested = true
-      const result = await codex.request<{ turn: CodexTurn }>('turn/start', {
+      const turnId = await codex.request<{ turn: CodexTurn }>('turn/start', {
         threadId: targetThread.id, input: prepared.input,
         model: existingThread ? model ?? thread.model : undefined,
         effort: effort ?? inheritedEffort,
@@ -410,20 +417,23 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         if (!unconfirmed || !receipts.rejectUnconfirmed(unconfirmed, error)) return
         if (!wasManaged && !runtimes.has(targetThread.id) && !starting.has(targetThread.id)) managed.delete(targetThread.id)
         void discard?.().catch(() => {})
-      }).catch((error: unknown) => {
+      }).then(({ turn }) => {
+        const state = live(targetThread.id)
+        if (state.turn?.id !== turn.id) update(targetThread.id, { ...state, turn: chatTurn(turn) })
+        return turn.id
+      }, (error: unknown) => {
         if (error instanceof CodexRequestError) throw error
         const observed = live(targetThread.id).turn
         if (!observed || observed.id === previousTurnId) {
           unconfirmed = new UnconfirmedMessage(targetThread, previousTurnId)
           throw unconfirmed
         }
+        return observed.id
       })
       if (existingThread && model && model !== thread.model) thread.reasoningEffort = undefined
       if (existingThread && model) thread.model = model
       if (effort) thread.reasoningEffort = effort
-      const state = live(thread.id)
-      if (result && state.turn?.id !== result.turn.id) update(thread.id, { ...state, turn: chatTurn(result.turn) })
-      return { thread, live: live(thread.id) }
+      return { thread, turnId }
     } catch (error) {
       if (!turnRequested || error instanceof CodexRequestError) {
         await discard?.().catch(() => {})
@@ -438,19 +448,18 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   }
 
   async function messageReceipt(workspace: string, id: string) {
-    const thread = await receipts.read(workspace, id)
-    return { thread, live: live(thread.id) }
+    const accepted = await receipts.read(workspace, id)
+    return { ...accepted, live: live(accepted.thread.id) }
   }
 
   async function send(
     workspace: string, threadId: string | undefined, text: string, files: readonly File[] = [],
     options: SendOptions = {}, receiptId?: string,
   ) {
-    if (!receiptId) return startMessage(workspace, threadId, text, files, options)
-    const thread = await receipts.submit(workspace, receiptId, async () =>
-      (await startMessage(workspace, threadId, text, files, options)).thread,
-    )
-    return { thread, live: live(thread.id) }
+    const accepted = await (receiptId
+      ? receipts.submit(workspace, receiptId, () => startMessage(workspace, threadId, text, files, options, receiptId))
+      : startMessage(workspace, threadId, text, files, options))
+    return { ...accepted, live: live(accepted.thread.id) }
   }
 
   return {
