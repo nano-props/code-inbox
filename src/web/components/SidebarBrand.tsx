@@ -1,4 +1,4 @@
-import inboxIcon from '../inbox-icon.svg?no-inline'
+import inboxIcon from '#/web/inbox-icon.svg?no-inline'
 
 export function SidebarBrand() {
   return (

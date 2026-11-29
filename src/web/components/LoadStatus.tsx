@@ -1,8 +1,8 @@
 import { RotateCw } from '@lucide/vue'
 import { defineComponent } from 'vue'
 import type { PropType } from 'vue'
-import { displayError, t } from '../i18n/index.ts'
-import type { MessageKey } from '../i18n/en.ts'
+import { displayError, t } from '#/web/i18n/index.ts'
+import type { MessageKey } from '#/web/i18n/en.ts'
 
 export const LoadStatus = defineComponent({
   props: {

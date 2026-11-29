@@ -1,9 +1,9 @@
-import { displayError, t } from '../i18n/index.ts'
+import { displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, ref } from 'vue'
 import { CircleAlert } from '@lucide/vue'
-import inboxIcon from '../inbox-icon.svg?no-inline'
-import { useAuth } from '../stores/auth.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import inboxIcon from '#/web/inbox-icon.svg?no-inline'
+import { useAuth } from '#/web/stores/auth.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const LoginScreen = defineComponent({
   setup() {

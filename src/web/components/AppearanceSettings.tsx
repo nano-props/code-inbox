@@ -1,4 +1,4 @@
-import { displayError, languages, t } from '../i18n/index.ts'
+import { displayError, languages, t } from '#/web/i18n/index.ts'
 import { defineComponent } from 'vue'
 import { Check, ChevronDown, LogOut, Settings, X } from '@lucide/vue'
 import {
@@ -21,9 +21,9 @@ import {
   SelectValue,
   SelectViewport,
 } from 'reka-ui'
-import { useAuth } from '../stores/auth.ts'
-import { modes, palettes, usePreferences } from '../stores/preferences.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import { useAuth } from '#/web/stores/auth.ts'
+import { modes, palettes, usePreferences } from '#/web/stores/preferences.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 interface SettingSelectProps {
   id: string

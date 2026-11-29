@@ -1,11 +1,11 @@
 import { Check, ChevronRight, Circle, CircleMinus, CircleX, ListChecks, LoaderCircle } from '@lucide/vue'
 import { defineComponent, ref, watch } from 'vue'
 import type { PropType } from 'vue'
-import type { ActivityDetails, ActivityItem, Turn } from '../../shared/chat.ts'
-import type { MessageKey } from '../i18n/en.ts'
-import { t } from '../i18n/index.ts'
-import { FileChangeList } from './FileChangeList.tsx'
-import { ScrollArea } from './ScrollArea.tsx'
+import type { ActivityDetails, ActivityItem, Turn } from '#/shared/chat.ts'
+import type { MessageKey } from '#/web/i18n/en.ts'
+import { t } from '#/web/i18n/index.ts'
+import { FileChangeList } from '#/web/components/FileChangeList.tsx'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 const actionLabels = {
   read: 'activityRead',

@@ -1,9 +1,9 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { os } from '../package.json'
-import { readSourceCommit } from '../src/server/build-info.ts'
+import { readPackageMetadata, readSourceCommit } from '#/server/build-info.ts'
 
-if (!os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')
+const packageMetadata = await readPackageMetadata()
+if (!packageMetadata.os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')
 
 const root = resolve(import.meta.dirname, '..')
 process.chdir(root)
@@ -16,7 +16,10 @@ const result = await Bun.build({
   entrypoints: ['src/server/cli.ts'],
   target: 'bun',
   minify: true,
-  define: { __BUILD_COMMIT__: JSON.stringify(readSourceCommit()) },
+  define: {
+    __BUILD_COMMIT__: JSON.stringify(readSourceCommit()),
+    __BUILD_PACKAGE_METADATA__: JSON.stringify(packageMetadata),
+  },
   compile: {
     outfile: executable,
     assets: ['dist/web'],

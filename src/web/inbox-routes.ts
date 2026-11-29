@@ -1,5 +1,5 @@
 import type { RouteComponent, RouteLocationNormalizedLoaded, RouteLocationRaw, RouteRecordRaw } from 'vue-router'
-import { inboxPaths } from '../shared/web-routes.ts'
+import { inboxPaths } from '#/shared/web-routes.ts'
 
 export type InboxList = 'workspace' | 'archive'
 export type InboxView = InboxList | 'draft' | { threadId: string; list: InboxList }

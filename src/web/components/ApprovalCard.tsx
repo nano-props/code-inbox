@@ -1,10 +1,10 @@
 import { ChevronRight } from '@lucide/vue'
 import { defineComponent } from 'vue'
 import type { PropType } from 'vue'
-import type { Approval } from '../../shared/chat.ts'
-import { t } from '../i18n/index.ts'
-import { FileChangeList } from './FileChangeList.tsx'
-import { ScrollArea } from './ScrollArea.tsx'
+import type { Approval } from '#/shared/chat.ts'
+import { t } from '#/web/i18n/index.ts'
+import { FileChangeList } from '#/web/components/FileChangeList.tsx'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const ApprovalCard = defineComponent({
   props: { approval: { type: Object as PropType<Approval>, required: true } },

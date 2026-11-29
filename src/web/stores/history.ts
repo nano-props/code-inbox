@@ -1,4 +1,4 @@
-import type { Turn } from '../../shared/chat.ts'
+import type { Turn } from '#/shared/chat.ts'
 
 export interface HistoryWindow {
   turns: Turn[]

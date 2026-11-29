@@ -1,5 +1,5 @@
-import type { Thread } from '../shared/chat.ts'
-import { AppError } from '../shared/errors.ts'
+import type { Thread } from '#/shared/chat.ts'
+import { AppError } from '#/shared/errors.ts'
 
 export class UnconfirmedMessage extends AppError {
   constructor(readonly thread: Thread, readonly previousTurnId?: string) {

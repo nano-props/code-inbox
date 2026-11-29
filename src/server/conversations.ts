@@ -1,13 +1,13 @@
-import type { Approval, FileChange, LiveThread, Message, ModelCatalog, ModelOption, Page, PlanStep, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, TurnActivity, WorkspaceEvent } from '../shared/chat.ts'
-import { AppError } from '../shared/errors.ts'
-import { attachmentName } from '../shared/attachments.ts'
-import { activityFromItems, appendSummary, mergeActivity, readActivityItem, readFileChanges } from './activity.ts'
-import type { CodexActivityItem } from './activity.ts'
-import { messagePreview, readAttachmentText } from './attachments.ts'
-import type { AttachmentStore, TextElement } from './attachments.ts'
-import { CodexRequestError } from './codex.ts'
-import type { Codex } from './codex.ts'
-import { createMessageReceipts, UnconfirmedMessage } from './message-receipts.ts'
+import type { Approval, FileChange, LiveThread, Message, ModelCatalog, ModelOption, Page, PlanStep, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, TurnActivity, WorkspaceEvent } from '#/shared/chat.ts'
+import { AppError } from '#/shared/errors.ts'
+import { attachmentName } from '#/shared/attachments.ts'
+import { activityFromItems, appendSummary, mergeActivity, readActivityItem, readFileChanges } from '#/server/activity.ts'
+import type { CodexActivityItem } from '#/server/activity.ts'
+import { messagePreview, readAttachmentText } from '#/server/attachments.ts'
+import type { AttachmentStore, TextElement } from '#/server/attachments.ts'
+import { CodexRequestError } from '#/server/codex.ts'
+import type { Codex } from '#/server/codex.ts'
+import { createMessageReceipts, UnconfirmedMessage } from '#/server/message-receipts.ts'
 
 interface CodexItem extends CodexActivityItem {
   text?: string

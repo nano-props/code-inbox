@@ -2,12 +2,12 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ActivityItem } from '../shared/chat.ts'
-import { openAttachmentStore } from './attachments.ts'
-import { CodexRequestError } from './codex.ts'
-import type { Codex } from './codex.ts'
-import { conversations } from './conversations.ts'
-import type { ConversationEvent } from './conversations.ts'
+import type { ActivityItem } from '#/shared/chat.ts'
+import { openAttachmentStore } from '#/server/attachments.ts'
+import { CodexRequestError } from '#/server/codex.ts'
+import type { Codex } from '#/server/codex.ts'
+import { conversations } from '#/server/conversations.ts'
+import type { ConversationEvent } from '#/server/conversations.ts'
 
 const thread = { id: 'thread', cwd: '/workspace', preview: '', updatedAt: 0 }
 const turn = { id: 'turn', status: 'inProgress', items: [] }

@@ -1,10 +1,10 @@
 import { createI18n } from 'vue-i18n'
-import { AppError } from '../../shared/errors.ts'
-import { en } from './en.ts'
-import type { MessageKey } from './en.ts'
-import { ja } from './ja.ts'
-import { ko } from './ko.ts'
-import { zh } from './zh.ts'
+import { AppError } from '#/shared/errors.ts'
+import { en } from '#/web/i18n/en.ts'
+import type { MessageKey } from '#/web/i18n/en.ts'
+import { ja } from '#/web/i18n/ja.ts'
+import { ko } from '#/web/i18n/ko.ts'
+import { zh } from '#/web/i18n/zh.ts'
 
 const messages = { en, zh, ja, ko }
 export type Locale = keyof typeof messages

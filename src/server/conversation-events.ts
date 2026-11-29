@@ -1,5 +1,5 @@
-import type { WorkspaceEvent } from '../shared/chat.ts'
-import type { ConversationEvent, conversations } from './conversations.ts'
+import type { WorkspaceEvent } from '#/shared/chat.ts'
+import type { ConversationEvent, conversations } from '#/server/conversations.ts'
 
 const batchDelay = 80
 const heartbeatInterval = 15_000

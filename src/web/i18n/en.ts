@@ -1,4 +1,4 @@
-import { appErrors } from '../../shared/errors.ts'
+import { appErrors } from '#/shared/errors.ts'
 
 export const en = {
   ...appErrors,

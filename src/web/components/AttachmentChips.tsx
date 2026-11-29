@@ -1,6 +1,6 @@
 import { File, X } from '@lucide/vue'
 import type { FunctionalComponent } from 'vue'
-import { t } from '../i18n/index.ts'
+import { t } from '#/web/i18n/index.ts'
 
 export const AttachmentChips: FunctionalComponent<{ names: readonly string[]; onRemove?: (index: number) => void }> = (
   { names, onRemove },

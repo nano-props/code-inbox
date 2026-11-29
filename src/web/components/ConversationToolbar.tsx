@@ -1,8 +1,8 @@
-import { t } from '../i18n/index.ts'
+import { t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, X } from '@lucide/vue'
-import { useInbox } from '../stores/inbox.ts'
-import { usePreferences } from '../stores/preferences.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
+import { usePreferences } from '#/web/stores/preferences.ts'
 
 export const ConversationToolbar = defineComponent({
   props: { starting: Boolean },

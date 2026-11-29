@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import type { Workspace, WorkspaceOrderEdge } from '../shared/chat.ts'
+import type { Workspace, WorkspaceOrderEdge } from '#/shared/chat.ts'
 
 const workspaceIdLength = 8
 

@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline'
 import { execa } from 'execa'
-import { version } from '../../package.json'
+import { readPackageMetadata } from '#/server/build-info.ts'
 
 interface Packet {
   id?: string | number
@@ -105,6 +105,7 @@ export function startCodex(cwd: string) {
   }
 
   async function initialize() {
+    const { version } = await readPackageMetadata()
     await request('initialize', {
       clientInfo: { name: 'code_inbox', title: 'code-inbox', version },
     })

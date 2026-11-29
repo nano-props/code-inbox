@@ -12,11 +12,11 @@ import {
   DropdownMenuTrigger,
 } from 'reka-ui'
 import { computed, defineComponent, ref, shallowRef, watch } from 'vue'
-import type { ModelCatalog } from '../../shared/chat.ts'
-import { api } from '../api.ts'
-import { t } from '../i18n/index.ts'
-import { useInbox } from '../stores/inbox.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import type { ModelCatalog } from '#/shared/chat.ts'
+import { api } from '#/web/api.ts'
+import { t } from '#/web/i18n/index.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 const defaultOption = 'default'
 const modelOption = (model: string) => `model:${model}`

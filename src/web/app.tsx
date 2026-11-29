@@ -1,8 +1,8 @@
 import { defineComponent, onBeforeMount, onUnmounted } from 'vue'
 import { RouterView } from 'vue-router'
-import { LoginScreen } from './components/LoginScreen.tsx'
-import { unauthorizedEvent } from './api.ts'
-import { useAuth } from './stores/auth.ts'
+import { LoginScreen } from '#/web/components/LoginScreen.tsx'
+import { unauthorizedEvent } from '#/web/api.ts'
+import { useAuth } from '#/web/stores/auth.ts'
 
 export const App = defineComponent({
   name: 'CodeInbox',

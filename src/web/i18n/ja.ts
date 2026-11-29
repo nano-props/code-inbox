@@ -1,4 +1,4 @@
-import type { MessageKey } from './en.ts'
+import type { MessageKey } from '#/web/i18n/en.ts'
 
 export const ja = {
   settings: '設定',

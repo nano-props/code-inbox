@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, shallowRef } from 'vue'
 import type { Component } from 'vue'
-import type { Message } from '../../shared/chat.ts'
+import type { Message } from '#/shared/chat.ts'
 
 const PlainMessage = defineComponent({
   inheritAttrs: false,
@@ -13,7 +13,7 @@ export const repliesReady = computed(() => Boolean(replyRenderer.value))
 let loadingReplies: Promise<void> | undefined
 
 export function prepareReplies() {
-  loadingReplies ??= import('./MarkdownReply.tsx').then(
+  loadingReplies ??= import('#/web/components/MarkdownReply.tsx').then(
     (module) => { replyRenderer.value = module.default },
     () => { replyRenderer.value = PlainMessage },
   )

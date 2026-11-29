@@ -1,9 +1,9 @@
 import { defineStore } from 'pinia'
 import { onScopeDispose, ref } from 'vue'
-import { AppError } from '../../shared/errors.ts'
-import { asError } from '../i18n/index.ts'
-import { api } from '../api.ts'
-import type { AuthStatus } from '../api.ts'
+import { AppError } from '#/shared/errors.ts'
+import { asError } from '#/web/i18n/index.ts'
+import { api } from '#/web/api.ts'
+import type { AuthStatus } from '#/web/api.ts'
 
 export const useAuth = defineStore('auth', () => {
   const phase = ref<'checking' | 'ready' | 'login' | 'error'>('checking')

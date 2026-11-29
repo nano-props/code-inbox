@@ -1,13 +1,13 @@
-import { displayError, t } from '../i18n/index.ts'
+import { displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowUp, CircleAlert, Paperclip, Square, X } from '@lucide/vue'
-import { attachmentName } from '../../shared/attachments.ts'
-import { useInbox } from '../stores/inbox.ts'
-import { ApprovalCard } from './ApprovalCard.tsx'
-import { ApprovalModePicker } from './ApprovalModePicker.tsx'
-import { AttachmentChips } from './AttachmentChips.tsx'
-import { ModelPicker } from './ModelPicker.tsx'
-import { ScrollArea } from './ScrollArea.tsx'
+import { attachmentName } from '#/shared/attachments.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
+import { ApprovalCard } from '#/web/components/ApprovalCard.tsx'
+import { ApprovalModePicker } from '#/web/components/ApprovalModePicker.tsx'
+import { AttachmentChips } from '#/web/components/AttachmentChips.tsx'
+import { ModelPicker } from '#/web/components/ModelPicker.tsx'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
   setup() {

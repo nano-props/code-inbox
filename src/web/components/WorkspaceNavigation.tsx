@@ -1,4 +1,4 @@
-import { asError, displayError, t } from '../i18n/index.ts'
+import { asError, displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref } from 'vue'
 import { ArrowDownToLine, ArrowUpToLine, Folder, Info, MoreHorizontal, Plus, X } from '@lucide/vue'
 import {
@@ -16,9 +16,9 @@ import {
   DropdownMenuRoot,
   DropdownMenuTrigger,
 } from 'reka-ui'
-import type { WorkspaceOrderEdge } from '../../shared/chat.ts'
-import { useInbox } from '../stores/inbox.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import type { WorkspaceOrderEdge } from '#/shared/chat.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 function folderName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path

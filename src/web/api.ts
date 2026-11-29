@@ -1,7 +1,7 @@
-import { AppError, isAppErrorCode } from '../shared/errors.ts'
-import { messageResultHeader } from '../shared/web-routes.ts'
-import { t } from './i18n/index.ts'
-import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
+import { AppError, isAppErrorCode } from '#/shared/errors.ts'
+import { messageResultHeader } from '#/shared/web-routes.ts'
+import { t } from '#/web/i18n/index.ts'
+import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/chat.ts'
 
 export interface AuthStatus {
   required: boolean

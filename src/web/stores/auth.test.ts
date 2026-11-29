@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { createPinia } from 'pinia'
-import { api } from '../api.ts'
-import type { AuthStatus } from '../api.ts'
-import { useAuth } from './auth.ts'
+import { api } from '#/web/api.ts'
+import type { AuthStatus } from '#/web/api.ts'
+import { useAuth } from '#/web/stores/auth.ts'
 
 test('retry aborts a pending session check and ignores a late result', async () => {
   const originalAuth = api.auth

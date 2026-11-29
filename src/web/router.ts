@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { InboxLayout } from './components/InboxLayout.tsx'
-import { inboxRouteRecords } from './inbox-routes.ts'
+import { InboxLayout } from '#/web/components/InboxLayout.tsx'
+import { inboxRouteRecords } from '#/web/inbox-routes.ts'
 
 export const router = createRouter({
   history: createWebHistory(),

@@ -10,9 +10,9 @@ import {
   DropdownMenuTrigger,
 } from 'reka-ui'
 import { defineComponent } from 'vue'
-import type { ApprovalMode } from '../../shared/chat.ts'
-import { t } from '../i18n/index.ts'
-import { useInbox } from '../stores/inbox.ts'
+import type { ApprovalMode } from '#/shared/chat.ts'
+import { t } from '#/web/i18n/index.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
 
 const modes = {
   'on-request': { label: 'askForApproval', description: 'askForApprovalDescription' },

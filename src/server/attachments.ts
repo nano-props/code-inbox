@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
-import { attachmentName, maxAttachmentCount } from '../shared/attachments.ts'
-import { AppError } from '../shared/errors.ts'
+import { attachmentName, maxAttachmentCount } from '#/shared/attachments.ts'
+import { AppError } from '#/shared/errors.ts'
 
 const attachmentMarker = '\n\nFiles attached by the user (Code Inbox v1):\n'
 const attachmentPlaceholder = 'code-inbox:attachments:v1'

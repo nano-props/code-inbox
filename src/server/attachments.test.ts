@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { messagePreview, openAttachmentStore, readAttachmentText } from './attachments.ts'
+import { messagePreview, openAttachmentStore, readAttachmentText } from '#/server/attachments.ts'
 
 let temporary: string | undefined
 

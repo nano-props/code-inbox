@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { onScopeDispose, ref, watch } from 'vue'
-import { browserLocale, i18n, isLocale } from '../i18n/index.ts'
-import type { Locale } from '../i18n/index.ts'
+import { browserLocale, i18n, isLocale } from '#/web/i18n/index.ts'
+import type { Locale } from '#/web/i18n/index.ts'
 
 export const palettes = [
   { id: 'macos', label: 'macOS' },

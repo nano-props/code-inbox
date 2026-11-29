@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { conversationEvents } from './conversation-events.ts'
-import type { ConversationEvent } from './conversations.ts'
+import { conversationEvents } from '#/server/conversation-events.ts'
+import type { ConversationEvent } from '#/server/conversations.ts'
 
 test('SSE coalesces snapshots, resumes draining when read, and unsubscribes on abort', async () => {
   const signal = new AbortController()

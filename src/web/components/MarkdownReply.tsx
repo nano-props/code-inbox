@@ -2,10 +2,10 @@ import { defineComponent, h } from 'vue'
 import type { VNodeArrayChildren } from 'vue'
 import MarkdownRender, { PreCodeNode, setCustomComponents, TableNode } from 'markstream-vue'
 import type { ImageNodeProps, LinkNodeProps, PreCodeNodeProps } from 'markstream-vue'
-import { usePreferences } from '../stores/preferences.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import { usePreferences } from '#/web/stores/preferences.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import 'markstream-vue/index.css'
-import './markdown-reply.css'
+import '#/web/components/markdown-reply.css'
 
 const scope = 'code-inbox-reply'
 

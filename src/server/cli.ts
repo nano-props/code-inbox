@@ -1,6 +1,5 @@
 import { parseArgs } from 'node:util'
-import { os, version } from '../../package.json'
-import { readSourceCommit } from './build-info.ts'
+import { readPackageMetadata, readSourceCommit } from '#/server/build-info.ts'
 
 declare const __BUILD_COMMIT__: string | null
 
@@ -33,6 +32,7 @@ async function runCli([command, ...args]: string[]) {
     return
   }
   if (args.length === 0 && (command === '-v' || command === '--version')) {
+    const { version } = await readPackageMetadata()
     const commit = typeof __BUILD_COMMIT__ === 'undefined' ? readSourceCommit() : __BUILD_COMMIT__
     console.log(commit ? `${version} (${commit})` : version)
     return
@@ -54,6 +54,7 @@ async function runCli([command, ...args]: string[]) {
     return
   }
 
+  const { os } = await readPackageMetadata()
   if (!os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')
 
   for (const [option, variable] of [
@@ -67,7 +68,7 @@ async function runCli([command, ...args]: string[]) {
     if (value !== undefined) process.env[variable] = value
   }
 
-  await import('./main.ts')
+  await import('#/server/main.ts')
 }
 
 try {

@@ -2,12 +2,12 @@ import { afterEach, expect, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import type { LiveThread, Turn, WorkspaceEvent } from '../../shared/chat.ts'
-import { AppError } from '../../shared/errors.ts'
-import { api } from '../api.ts'
-import type { History } from '../api.ts'
-import { inboxRouteRecords, showsChat } from '../inbox-routes.ts'
-import { useInbox } from './inbox.ts'
+import type { LiveThread, Turn, WorkspaceEvent } from '#/shared/chat.ts'
+import { AppError } from '#/shared/errors.ts'
+import { api } from '#/web/api.ts'
+import type { History } from '#/web/api.ts'
+import { inboxRouteRecords, showsChat } from '#/web/inbox-routes.ts'
+import { useInbox } from '#/web/stores/inbox.ts'
 
 const originalApi = { ...api }
 const workspace = { id: 'work', path: '/work' }

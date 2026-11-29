@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-@import './theme.css';
+@import '#/web/theme.css';
 
 :root {
   color: var(--goblin-text-primary);

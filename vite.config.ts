@@ -6,6 +6,11 @@ import tailwind from '@tailwindcss/vite'
 export default defineConfig({
   root: resolve(import.meta.dirname, 'src/web'),
   plugins: [vueJsx(), tailwind()],
+  resolve: {
+    alias: {
+      '#': resolve(import.meta.dirname, 'src'),
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

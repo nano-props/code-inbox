@@ -1,5 +1,5 @@
-import type { FileChange } from '../../shared/chat.ts'
-import { t } from '../i18n/index.ts'
+import type { FileChange } from '#/shared/chat.ts'
+import { t } from '#/web/i18n/index.ts'
 
 const fileAction = { add: 'approvalAdd', update: 'approvalUpdate', delete: 'approvalDelete' } as const
 

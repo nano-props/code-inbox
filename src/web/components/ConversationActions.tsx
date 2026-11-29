@@ -15,10 +15,10 @@ import {
 } from 'reka-ui'
 import { defineComponent, ref } from 'vue'
 import type { PropType } from 'vue'
-import type { Thread, ThreadAction } from '../../shared/chat.ts'
-import { asError, displayError, t } from '../i18n/index.ts'
-import { titleFor, useInbox } from '../stores/inbox.ts'
-import { ScrollArea } from './ScrollArea.tsx'
+import type { Thread, ThreadAction } from '#/shared/chat.ts'
+import { asError, displayError, t } from '#/web/i18n/index.ts'
+import { titleFor, useInbox } from '#/web/stores/inbox.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const ConversationActions = defineComponent({
   props: { thread: { type: Object as PropType<Thread>, required: true } },

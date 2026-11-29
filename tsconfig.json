@@ -3,6 +3,9 @@
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": {
+      "#/*": ["./src/*"]
+    },
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["bun", "vite/client"],
     "jsx": "preserve",

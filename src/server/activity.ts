@@ -1,4 +1,4 @@
-import type { ActivityDetails, ActivityItem, ActivityStatus, FileChange, TurnActivity } from '../shared/chat.ts'
+import type { ActivityDetails, ActivityItem, ActivityStatus, FileChange, TurnActivity } from '#/shared/chat.ts'
 
 export interface CodexFileChange {
   path: string

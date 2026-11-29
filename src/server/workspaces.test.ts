@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import { openWorkspaces } from './workspaces.ts'
+import { openWorkspaces } from '#/server/workspaces.ts'
 
 test('corrupt registries are preserved and a valid empty registry stays empty', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'inbox-workspace-registry-'))
