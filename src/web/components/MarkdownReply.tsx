@@ -80,6 +80,7 @@ export default defineComponent({
           isDark={preferences.resolvedTheme === 'dark'}
           htmlPolicy="escape"
           smoothStreaming={false}
+          fade={false}
           showTooltips={false}
           renderCodeBlocksAsPre
           codeBlockProps={codeBlockProps}

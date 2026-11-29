@@ -1,10 +1,12 @@
 import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
+import type { VNodeChild } from 'vue'
 import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { ConversationActions } from './ConversationActions.tsx'
+import { LoadStatus } from './LoadStatus.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
 import { SidebarBrand } from './SidebarBrand.tsx'
 import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
@@ -20,8 +22,8 @@ function formatDate(timestamp: number) {
 }
 
 export const ConversationSidebar = defineComponent({
-  props: { compact: Boolean },
-  setup(props) {
+  props: { compact: Boolean, starting: Boolean },
+  setup(props, { slots }) {
     const inbox = useInbox()
     const preferences = usePreferences()
     const filter = ref('')
@@ -48,6 +50,7 @@ export const ConversationSidebar = defineComponent({
 
     function keyboardShortcut(event: KeyboardEvent) {
       if (
+        props.starting ||
         event.isComposing ||
         document.querySelector('[role=dialog][data-state=open]') ||
         !(event.metaKey || event.ctrlKey) ||
@@ -63,9 +66,16 @@ export const ConversationSidebar = defineComponent({
     onMounted(() => window.addEventListener('keydown', keyboardShortcut))
     onUnmounted(() => window.removeEventListener('keydown', keyboardShortcut))
 
-    return () => (
+    const renderSidebar = (content: VNodeChild) => (
       <aside id="conversation-sidebar" class="sidebar" aria-label={t('conversations')}>
         <SidebarBrand />
+        {slots.default?.()}
+        {content}
+      </aside>
+    )
+
+    return () => renderSidebar(props.starting ? null : (
+      <>
         <ScrollArea class="sidebar-scroll">
           <WorkspaceNavigation />
           <div class="sidebar-tools">
@@ -121,7 +131,10 @@ export const ConversationSidebar = defineComponent({
               </label>
             </Transition>
           </div>
-          <nav class="thread-list" aria-label={t(inbox.showArchived ? 'archivedConversations' : 'recentConversations')}>
+          <nav
+            class="thread-list"
+            aria-label={t(inbox.showArchived ? 'archivedConversations' : 'recentConversations')}
+          >
             {visibleThreads.value.map((thread) => (
               <div class="conversation-entry" key={thread.id}>
                 <button
@@ -141,14 +154,16 @@ export const ConversationSidebar = defineComponent({
                 <ConversationActions thread={thread} />
               </div>
             ))}
-            {inbox.activeWorkspaceId && !visibleThreads.value.length && (
+            {!props.compact && inbox.threadsPhase === 'loading' && !inbox.threads.length && <LoadStatus />}
+            {inbox.threadsPhase === 'error' && <LoadStatus error={inbox.threadsError} retry={inbox.refreshList} />}
+            {inbox.threadsPhase === 'ready' && !visibleThreads.value.length && (
               <p class="no-threads">
                 {t(filter.value ? 'noMatchingConversations' : inbox.showArchived ? 'noArchivedConversations' : 'noConversations')}
               </p>
             )}
             {inbox.threadCursor && (
-              <button class="quiet-button more-threads" onClick={() => void inbox.loadMore()}>
-                {t('loadMore')} <ChevronDown size={15} />
+              <button class="quiet-button more-threads" disabled={inbox.loadingMore} onClick={() => void inbox.loadMore()}>
+                {t(inbox.loadingMore ? 'loading' : 'loadMore')} <ChevronDown size={15} />
               </button>
             )}
           </nav>
@@ -164,7 +179,7 @@ export const ConversationSidebar = defineComponent({
           </div>
           <AppearanceSettings />
         </div>
-      </aside>
-    )
+      </>
+    ))
   },
 })

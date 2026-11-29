@@ -305,32 +305,6 @@ button:disabled {
   background: var(--goblin-status-success-text);
 }
 
-.session-check {
-  position: relative;
-}
-.session-status {
-  position: absolute;
-  z-index: 2;
-  inset-inline-start: 0;
-  inset-block-end: 0;
-  inline-size: calc(var(--sidebar-width) - 1px);
-  background: var(--goblin-surface-navigation);
-}
-.session-status .connection {
-  background: var(--muted);
-}
-.session-error {
-  padding-block: 0.25rem;
-  color: var(--goblin-status-danger-text);
-  overflow-wrap: anywhere;
-}
-.session-status .quiet-button {
-  flex: none;
-}
-.sidebar-collapsed .session-status {
-  background: var(--goblin-surface-canvas);
-}
-
 .chat {
   background: var(--goblin-surface-canvas);
 }
@@ -409,12 +383,43 @@ button:disabled {
   font-weight: 650;
 }
 .empty-chat p,
-.loading {
+.load-status {
   color: var(--muted);
   font-size: 0.875rem;
 }
-.loading {
+.load-status {
   align-self: center;
+  text-align: center;
+}
+.transcript-content > .load-status,
+.sidebar > .load-status {
+  margin: auto;
+  padding: 0.75rem;
+}
+.thread-list > .load-status {
+  padding: 0.45rem 0.5rem;
+}
+.load-status.loading {
+  position: relative;
+  visibility: hidden;
+  animation: reveal-loading 1ms 180ms forwards;
+}
+.load-status.loading > button {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  margin: auto;
+  inline-size: max-content;
+}
+@keyframes reveal-loading {
+  to { visibility: visible; }
+}
+.load-error {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  color: var(--goblin-status-danger-text);
+  overflow-wrap: anywhere;
 }
 .messages,
 .composer-zone {
@@ -1254,12 +1259,19 @@ button:disabled {
     transition-property: opacity, transform;
   }
   .sidebar {
+    position: relative;
     width: 100%;
     border-right: 0;
   }
-  .session-check .session-status {
-    inline-size: 100%;
-    background: var(--goblin-surface-navigation);
+  .sidebar > .load-status {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+  }
+  .starting :is(.chat, .sidebar-pane) {
+    transition: none;
   }
   .chat {
     z-index: 1;

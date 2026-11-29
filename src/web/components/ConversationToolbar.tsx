@@ -5,8 +5,9 @@ import { useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 
 export const ConversationToolbar = defineComponent({
+  props: { starting: Boolean },
   emits: ['back'],
-  setup(_, { emit }) {
+  setup(props, { emit }) {
     const inbox = useInbox()
     const preferences = usePreferences()
     const editing = ref(false)
@@ -36,7 +37,7 @@ export const ConversationToolbar = defineComponent({
       if ((await inbox.rename(name.value.trim())) && version === inbox.navigation) finishRename()
     }
 
-    return () => (
+    return () => props.starting ? <header class="chat-heading" aria-hidden="true" /> : (
       <header class="chat-heading">
         <button
           class="icon-button mobile-back"
@@ -80,7 +81,7 @@ export const ConversationToolbar = defineComponent({
           </form>
         ) : (
           <>
-            <h1 title={inbox.threadTitle}>{inbox.threadTitle}</h1>
+            {(!inbox.selectedId || inbox.selected) && <h1 title={inbox.threadTitle}>{inbox.threadTitle}</h1>}
             {!inbox.showArchived && inbox.selectedId && inbox.selected && (
               <button
                 class="icon-button"

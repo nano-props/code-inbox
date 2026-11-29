@@ -1,11 +1,13 @@
 import { LoaderCircle } from '@lucide/vue'
 import { t } from '../i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
+import type { PropType } from 'vue'
 import type { Message } from '../../shared/chat.ts'
 import inboxIcon from '../inbox-icon.svg?no-inline'
 import { useInbox } from '../stores/inbox.ts'
 import { AttachmentChips } from './AttachmentChips.tsx'
-import { MessageBody } from './MessageBody.tsx'
+import { LoadStatus } from './LoadStatus.tsx'
+import { MessageBody, prepareReplies, repliesReady } from './MessageBody.tsx'
 import { ScrollArea } from './ScrollArea.tsx'
 import { TurnProgress } from './TurnProgress.tsx'
 
@@ -31,7 +33,14 @@ function renderMessage(message: Message, sending = false) {
 }
 
 export const ChatTranscript = defineComponent({
-  setup() {
+  props: {
+    starting: Boolean,
+    startupError: { type: Error as PropType<Error | null>, default: null },
+    retryStartup: Function as PropType<() => unknown>,
+    checkingSession: Boolean,
+    openingConversation: Boolean,
+  },
+  setup(props) {
     const inbox = useInbox()
     const transcript = ref<HTMLDivElement | null>(null)
     const messageList = ref<HTMLElement>()
@@ -47,16 +56,19 @@ export const ChatTranscript = defineComponent({
     }
 
     watch(
-      () => inbox.loading,
-      (loading) => {
+      [() => inbox.navigation, () => inbox.loading],
+      ([, loading]) => {
+        following = true
         if (!loading) void scrollDown()
       },
     )
     watch(
-      () => inbox.outgoingMessage?.message,
-      (message) => {
-        if (message) void scrollDown()
+      [() => inbox.selectedId, () => inbox.outgoingMessage?.message],
+      ([id, message]) => {
+        if (id || message) prepareReplies()
+        if (message?.id && inbox.outgoingMessage?.sending) void scrollDown()
       },
+      { immediate: true },
     )
     watch(messageList, (element, _, onCleanup) => {
       if (!element) return
@@ -86,9 +98,16 @@ export const ChatTranscript = defineComponent({
       const liveTurn = inbox.live.turn
       const outgoing = inbox.outgoingMessage
       const outgoingBubble = outgoing && renderMessage(outgoing.message, outgoing.sending)
-      const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
-        turn.activity || turn.error || turn.messages.some((message) => message.text || message.attachments?.length),
+      const hasMessage = (message: Message) => Boolean(message.text || message.attachments?.length)
+      const preparingReply = !repliesReady.value && inbox.allTurns.some((turn) =>
+        turn.messages.some((message) => message.role === 'assistant' && hasMessage(message)),
       )
+      const visibleMessage = (message: Message) => hasMessage(message) && (message.role === 'user' || repliesReady.value)
+      const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
+        turn.activity || turn.error || turn.messages.some(visibleMessage),
+      )
+      const initialLoad = props.starting || (!hasContent && (inbox.loading || preparingReply))
+      const loadError = props.startupError ?? inbox.conversationError
       return (
         <ScrollArea
           class="transcript"
@@ -96,17 +115,20 @@ export const ChatTranscript = defineComponent({
           viewportRef={transcript}
           viewportOnScroll={onScroll}
         >
-          {inbox.loading && (
-            <p class="loading" role="status">
-              {t('loadingConversation')}
-            </p>
+          {(initialLoad || loadError) && (
+            <LoadStatus
+              label={props.openingConversation ? 'loadingConversation' : 'loading'}
+              error={loadError}
+              retry={props.starting ? props.retryStartup : inbox.refreshCurrent}
+              retryWhileLoading={props.checkingSession}
+            />
           )}
           {inbox.turnCursor && (
             <button class="quiet-button earlier" onClick={() => void loadEarlier()} disabled={inbox.loadingOlder}>
               {inbox.loadingOlder ? t('loading') : t('loadEarlier')}
             </button>
           )}
-          {!inbox.loading && !hasContent && (
+          {!initialLoad && !loadError && !hasContent && (
             <div class="empty-chat">
               <img class="empty-icon" src={inboxIcon} alt="" />
               {inbox.showArchived ? <h2>{t('archivedConversations')}</h2> : (
@@ -120,7 +142,7 @@ export const ChatTranscript = defineComponent({
           <div class="messages" ref={messageList} aria-label={t('messages')}>
             {inbox.allTurns.map((turn) => {
               const isLive = turn.id === liveTurn?.id
-              const messages = turn.messages.filter((message) => message.text || message.attachments?.length)
+              const messages = turn.messages.filter(visibleMessage)
               const assistant = messages.findIndex((message) => message.role === 'assistant')
               const inTurn = outgoing?.turnId === turn.id
               const boundary = assistant === -1 ? messages.length : assistant
@@ -140,6 +162,7 @@ export const ChatTranscript = defineComponent({
               )
             })}
             {!outgoing?.turnId && outgoingBubble}
+            {preparingReply && hasContent && !inbox.active && <LoadStatus />}
           </div>
         </ScrollArea>
       )

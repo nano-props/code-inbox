@@ -29,6 +29,7 @@ function history(first: number, last: number, nextCursor: string | null, live: L
 async function openInbox(
   read: typeof api.history,
   initial: RouteLocationRaw = { name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } },
+  overrides: Partial<typeof api> = {},
 ) {
   const stream = { onopen: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {}, addEventListener() {} }
   Object.assign(api, {
@@ -36,6 +37,7 @@ async function openInbox(
     events: () => stream,
     workspaces: async () => ({ workspaces: [workspace], defaultId: workspace.id }),
     threads: async () => ({ data: [thread], nextCursor: null }),
+    ...overrides,
   })
   const router = createRouter({
     history: createMemoryHistory(),
@@ -52,6 +54,87 @@ async function openInbox(
 afterEach(() => {
   inbox?.stop()
   Object.assign(api, originalApi)
+})
+
+test('startup retries the catalog and waits for the first list before declaring it ready', async () => {
+  const listed = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
+  const { store, router } = await openInbox(async () => history(1, 0, null), '/', {
+    workspaces: async () => { throw new Error('catalog unavailable') },
+    threads: () => listed.promise,
+  })
+  expect(store.catalogPhase).toBe('error')
+  expect(store.threadsPhase).toBe('idle')
+  api.workspaces = async () => ({ workspaces: [workspace], defaultId: workspace.id })
+  await store.loadWorkspaces()
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+  expect(store.catalogPhase).toBe('ready')
+  expect(store.catalogError).toBeNull()
+  expect(store.threadsPhase).toBe('loading')
+  listed.resolve({ data: [], nextCursor: null })
+  await Bun.sleep(0)
+  expect(store.threadsPhase).toBe('ready')
+})
+
+test('a failed first history request can retry before sending is enabled', async () => {
+  const { store } = await openInbox(async () => { throw new Error('history unavailable') })
+  store.draft = 'Follow-up'
+  expect(store.conversationPhase).toBe('error')
+  expect(store.canSend).toBe(false)
+  const read = Promise.withResolvers<History>()
+  api.history = () => read.promise
+  const retry = store.refreshCurrent()
+  expect(store.loading).toBe(true)
+  read.resolve(history(1, 0, null))
+  await retry
+  expect(store.canSend).toBe(true)
+  expect(store.conversationError).toBeNull()
+})
+
+test('an archived conversation can retry when its canonical route throws', async () => {
+  const read = Promise.withResolvers<History>()
+  const { store, router } = await openInbox(() => read.promise)
+  const failure = new Error('archive route unavailable')
+  router.onError(() => {})
+  const removeGuard = router.beforeEach((to) => {
+    if (to.query.archived) throw failure
+  })
+  read.resolve({ ...history(1, 0, null), archived: true })
+  await Bun.sleep(0)
+  expect(store.conversationPhase).toBe('error')
+  expect(store.conversationError).toEqual(failure)
+  expect(store.error).toBeNull()
+
+  removeGuard()
+  await store.refreshCurrent()
+  expect(router.currentRoute.value.query.archived).toBe('1')
+  expect(store.conversationPhase).toBe('ready')
+})
+
+test('loading more conversations preserves the visible list and retries the same page after failure', async () => {
+  const earlier = { ...thread, id: 'earlier' }
+  const page = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
+  const cursors: (string | undefined)[] = []
+  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work', {
+    threads: async (_workspace, cursor) => {
+      cursors.push(cursor)
+      return cursor ? page.promise : { data: [thread], nextCursor: 'earlier' }
+    },
+  })
+  const loading = store.loadMore()
+  expect(store.loadMore()).toBeUndefined()
+  expect(store.threads).toEqual([thread])
+  expect(store.threadsPhase).toBe('ready')
+  page.reject(new Error('older conversations unavailable'))
+  await loading
+  expect(store.loadingMore).toBe(false)
+  expect(store.threads).toEqual([thread])
+  expect(cursors).toEqual([undefined, undefined, 'earlier'])
+
+  api.threads = async (_workspace, cursor) => cursor
+    ? { data: [earlier], nextCursor: null }
+    : { data: [thread], nextCursor: 'earlier' }
+  await store.loadMore()
+  expect(store.threads).toEqual([thread, earlier])
 })
 
 test('returning from an archived conversation preserves the filter and new drafts get their own route', async () => {
@@ -109,7 +192,8 @@ test('a sent message stays visible when opening and revisiting its conversation 
   sent.resolve({ thread: created, turnId: started.turn.id, live: started })
   await sending
   expect(store.selectedId).toBe(created.id)
-  expect(store.loading).toBe(true)
+  expect(store.loading).toBe(false)
+  expect(store.live).toEqual(started)
   expect(store.outgoingMessage?.message).toBe(local)
   expect(store.outgoingMessage).toMatchObject({ turnId: '1', sending: false })
 
@@ -213,16 +297,60 @@ test('an older history response cannot overwrite a newer stream snapshot', async
 })
 
 test('an evicted completion in the event stream reloads the stored turn', async () => {
-  let current = history(1, 0, null, { revision: 1, approvals: [], turn: turn(1, 'inProgress') })
-  const { store, stream } = await openInbox(async () => current)
+  const reloaded = Promise.withResolvers<History>()
+  const { store, stream } = await openInbox(async () =>
+    history(1, 0, null, { revision: 1, approvals: [], turn: turn(1, 'inProgress') }),
+  )
   expect(store.active).toBe(true)
-  current = history(1, 1, null)
+  api.history = () => reloaded.promise
   stream.onmessage(new MessageEvent('message', {
     data: JSON.stringify({ threadId: thread.id, live: { revision: 2, approvals: [] } }),
   }))
+  expect(store.live.turn?.id).toBe('1')
+  expect(store.loading).toBe(false)
+  reloaded.resolve(history(1, 1, null))
   await Bun.sleep(0)
   expect(store.active).toBe(false)
   expect(store.allTurns.map(({ id, status }) => ({ id, status }))).toEqual([{ id: '1', status: 'completed' }])
+})
+
+test('reconnect preserves the visible reply while accepting a restarted server revision', async () => {
+  const reply = { id: 'reply', role: 'assistant', text: 'Still visible' } as const
+  const started = { ...turn(1, 'inProgress'), messages: [reply] }
+  const { store, stream } = await openInbox(async () => history(1, 0, null, { revision: 9, approvals: [], turn: started }))
+  stream.onopen()
+  await Bun.sleep(0)
+  const reloaded = Promise.withResolvers<History>()
+  api.history = () => reloaded.promise
+  stream.onopen()
+  expect(store.allTurns[0]?.messages).toEqual([reply])
+  expect(store.loading).toBe(false)
+  const completed = { ...started, status: 'completed' } as const
+  reloaded.resolve({ ...history(1, 0, null, { revision: 1, approvals: [], turn: completed }), turns: [completed] })
+  await Bun.sleep(0)
+  expect(store.live.revision).toBe(1)
+  expect(store.active).toBe(false)
+  expect(store.allTurns[0]?.messages).toEqual([reply])
+})
+
+test('a send response from before reconnect cannot overwrite the new stream', async () => {
+  const { store, stream } = await openInbox(async () => history(1, 0, null))
+  stream.onopen()
+  await Bun.sleep(0)
+  const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.send>>>()
+  api.send = () => sent.promise
+  store.draft = 'submitted before reconnect'
+  const sending = store.send()
+
+  const completed = { revision: 1, approvals: [], turn: turn(1) }
+  api.history = async () => history(1, 1, null, completed)
+  stream.onopen()
+  await Bun.sleep(0)
+  expect(store.live).toEqual(completed)
+  sent.resolve({ thread, turnId: '1', live: { revision: 30, approvals: [], turn: turn(1, 'inProgress') } })
+  await sending
+  expect(store.live).toEqual(completed)
+  expect(store.active).toBe(false)
 })
 
 test('sending applies remote downgrades and requires a local selection for full access', async () => {

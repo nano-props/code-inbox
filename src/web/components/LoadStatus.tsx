@@ -1,0 +1,26 @@
+import { RotateCw } from '@lucide/vue'
+import { defineComponent } from 'vue'
+import type { PropType } from 'vue'
+import { displayError, t } from '../i18n/index.ts'
+import type { MessageKey } from '../i18n/en.ts'
+
+export const LoadStatus = defineComponent({
+  props: {
+    label: { type: String as PropType<MessageKey>, default: 'loading' },
+    error: { type: Error as PropType<Error | null>, default: null },
+    retry: Function as PropType<() => unknown>,
+    retryWhileLoading: Boolean,
+  },
+  setup: (props) => () => (
+    <div class={['load-status', props.error ? 'load-error' : 'loading']}>
+      {props.error
+        ? <p role="alert">{displayError(props.error)}</p>
+        : <p role="status">{t(props.label)}</p>}
+      {props.retry && (props.error || props.retryWhileLoading) && (
+        <button class="quiet-button" type="button" onClick={() => props.retry?.()}>
+          <RotateCw size={15} aria-hidden="true" /> {t('retry')}
+        </button>
+      )}
+    </div>
+  ),
+})

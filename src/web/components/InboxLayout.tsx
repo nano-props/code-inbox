@@ -1,11 +1,13 @@
 import { t } from '../i18n/index.ts'
-import { computed, defineComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showsChat } from '../inbox-routes.ts'
 import { ChatComposer } from './ChatComposer.tsx'
 import { ChatTranscript } from './ChatTranscript.tsx'
 import { ConversationSidebar } from './ConversationSidebar.tsx'
 import { ConversationToolbar } from './ConversationToolbar.tsx'
+import { LoadStatus } from './LoadStatus.tsx'
+import { useAuth } from '../stores/auth.ts'
 import { useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 
@@ -13,31 +15,52 @@ export const InboxLayout = defineComponent({
   name: 'InboxLayout',
   setup() {
     const inbox = useInbox()
+    const auth = useAuth()
     const router = useRouter()
     const preferences = usePreferences()
     const mobileChat = computed(() => showsChat(router.currentRoute.value))
     const compactLayout = window.matchMedia('(max-width: 680px)')
     const compact = ref(compactLayout.matches)
     const updateLayout = () => (compact.value = compactLayout.matches)
+    const starting = computed(() => inbox.catalogPhase !== 'ready')
+    const startupError = computed(() => auth.error ?? inbox.catalogError)
+    const mobileListLoading = computed(() => compact.value && !mobileChat.value
+      && (starting.value || (inbox.threadsPhase === 'loading' && !inbox.threads.length)))
+
+    function retryStartup() {
+      return auth.phase === 'ready' ? inbox.loadWorkspaces() : auth.checkSession()
+    }
 
     onMounted(() => {
       compactLayout.addEventListener('change', updateLayout)
-      void inbox.start(router)
     })
-    onUnmounted(() => {
+    watch(() => auth.phase, (phase) => {
+      if (phase === 'ready') void inbox.start(router)
+    }, { immediate: true })
+    onBeforeUnmount(() => {
       compactLayout.removeEventListener('change', updateLayout)
       inbox.stop()
     })
 
     return () => (
-      <main class={['shell', mobileChat.value && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}>
+      <main class={['shell', starting.value && 'starting', mobileChat.value && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}>
         <div class="sidebar-pane" inert={compact.value ? mobileChat.value : preferences.sidebarCollapsed}>
-          <ConversationSidebar compact={compact.value} />
+          <ConversationSidebar compact={compact.value} starting={starting.value}>
+            {() => mobileListLoading.value && (
+              <LoadStatus error={startupError.value} retry={retryStartup} retryWhileLoading={auth.phase === 'checking'} />
+            )}
+          </ConversationSidebar>
         </div>
         <section class="chat" aria-label={t('chat')} inert={compact.value && !mobileChat.value}>
-          <ConversationToolbar onBack={() => void inbox.showConversationList()} />
-          <ChatTranscript />
-          <ChatComposer />
+          <ConversationToolbar starting={starting.value} onBack={() => void inbox.showConversationList()} />
+          <ChatTranscript
+            starting={starting.value}
+            startupError={startupError.value}
+            retryStartup={compact.value && !mobileChat.value ? undefined : retryStartup}
+            checkingSession={auth.phase === 'checking'}
+            openingConversation={typeof router.currentRoute.value.params.threadId === 'string'}
+          />
+          {!starting.value && <ChatComposer />}
         </section>
       </main>
     )
