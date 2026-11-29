@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { Workspace, WorkspaceOrderEdge } from '../shared/chat.ts'
+
+const workspaceIdLength = 8
 
 export async function workspacePath(input: string) {
   const expanded = input.startsWith('~/') ? join(homedir(), input.slice(2)) : input
@@ -64,7 +66,11 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
       const existing = entries.find((entry) => entry.path === path)
       if (existing) return existing
 
-      const workspace = { id: randomUUID(), path }
+      let id: string
+      do {
+        id = randomInt(36 ** workspaceIdLength).toString(36).padStart(workspaceIdLength, '0')
+      } while (entries.some((entry) => entry.id === id))
+      const workspace = { id, path }
       await save([...entries, workspace])
       return workspace
     })

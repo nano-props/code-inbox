@@ -37,6 +37,8 @@ test('moving workspaces preserves workspace IDs and persists the order', async (
     const first = registry.catalog().workspaces[0]
     const second = await registry.add(resolve(temporary, 'second'))
     const third = await registry.add(resolve(temporary, 'third'))
+    expect(second.id).toMatch(/^[a-z0-9]{8}$/)
+    expect(await registry.add(second.path)).toEqual(second)
     expect(await registry.move(third.id, 'first')).toBe(true)
     expect(await registry.move(first.id, 'last')).toBe(true)
     expect(await registry.move('missing', 'first')).toBe(false)

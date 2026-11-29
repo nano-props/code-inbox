@@ -6,7 +6,7 @@ Use the Workspaces list in the sidebar to switch between directories.
 Select its plus button to add an existing directory on the server. Each workspace displays its own Codex conversations.
 The browser remembers the last selection, and one App Server handles all workspaces.
 The first launch registers the working directory when no initial path is supplied.
-Conversation links use `/workspaces/<workspace-id>/conversations/<thread-id>`.
+Conversation links use `/workspaces/<workspace-id>/threads/<thread-id>`.
 Open or refresh a conversation link directly to return to that conversation after signing in.
 
 The interface follows the browser language by default. Choose English, 简体中文, 日本語,

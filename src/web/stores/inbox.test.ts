@@ -28,7 +28,7 @@ function history(first: number, last: number, nextCursor: string | null, live: L
 
 async function openInbox(
   read: typeof api.history,
-  initial: RouteLocationRaw = { name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } },
+  initial: RouteLocationRaw = { name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } },
   overrides: Partial<typeof api> = {},
 ) {
   const stream = { onopen: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {}, addEventListener() {} }
@@ -140,7 +140,7 @@ test('loading more conversations preserves the visible list and retries the same
 test('returning from an archived conversation preserves the filter and new drafts get their own route', async () => {
   const { store, router } = await openInbox(
     async () => ({ ...history(1, 0, null), archived: true }),
-    '/workspaces/work/conversations/thread?archived=1',
+    '/workspaces/work/threads/thread?archived=1',
   )
   expect(showsChat(router.currentRoute.value)).toBe(true)
 
@@ -265,7 +265,7 @@ test('a created conversation is selected only after the router accepts its URL',
   api.send = async () => ({ thread: accepted, live: started })
   store.draft = 'start another conversation'
   await store.send()
-  expect(router.currentRoute.value.params.threadId).toBe(accepted.id)
+  expect(router.currentRoute.value.fullPath).toBe(`/workspaces/${workspace.id}/threads/${accepted.id}`)
   expect(store.selectedId).toBe(accepted.id)
   expect(store.live).toEqual(started)
   expect(requestedIds).toEqual([accepted.id])
@@ -506,7 +506,7 @@ test('a failed send restores its draft even after navigating to a different draf
   sent.reject(new Error('send failed'))
   await sending
   expect(store.draft).toBe('another draft')
-  await router.push({ name: 'conversation', params: { workspaceId: workspace.id, threadId: thread.id } })
+  await router.push({ name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } })
   expect(store.draft).toBe('  first draft  ')
   expect(store.draftFiles).toEqual([attachment])
   expect(store.draftGeneration).toEqual({ model: 'second', effort: 'high' })
