@@ -20,7 +20,7 @@
   --ms-flow-blockquote-indent: 1em;
   --inline-code-bg: color-mix(in srgb, currentColor 9%, transparent);
   --inline-code-fg: currentColor;
-  --code-bg: color-mix(in srgb, var(--goblin-text-primary) 6%, var(--goblin-surface-muted));
+  --code-bg: var(--goblin-surface-canvas);
   --code-fg: var(--goblin-text-primary);
   --blockquote-border: var(--goblin-border-default);
   --blockquote-fg: var(--goblin-text-secondary);
@@ -44,7 +44,7 @@
 
 .markdown-reply .markstream-vue :is(h1, h2) {
   padding-block-end: 0.3em;
-  border-block-end: 1px solid var(--goblin-border-default);
+  border-block-end: 1px solid var(--goblin-border-subtle);
 }
 
 .markdown-reply .markstream-vue h6 {
@@ -68,7 +68,7 @@
 .markdown-reply .markstream-vue .hr-node {
   height: 0.25em;
   border: 0;
-  background-color: var(--goblin-border-default);
+  background-color: var(--goblin-border-subtle);
 }
 
 .markdown-reply > .markstream-vue > .node-slot:first-child > .node-content > :first-child,
@@ -113,7 +113,7 @@
 }
 
 .markdown-reply .markstream-vue .table-node :is(th, td) {
-  border: 1px solid var(--goblin-border-default);
+  border: 1px solid var(--goblin-border-subtle);
   background: transparent;
 }
 
