@@ -20,7 +20,12 @@ import { conversations } from './conversations.ts'
 import { openWorkspaces, workspacePath } from './workspaces.ts'
 
 const host = process.env.INBOX_HOST || '127.0.0.1'
-const port = Number(process.env.INBOX_PORT || '4310')
+const portInput = (process.env.INBOX_PORT || '4310').trim()
+const port = Number(portInput)
+if (!/^\d+$/.test(portInput) || port < 1 || port > 65535) {
+  throw new Error('Port must be an integer from 1 to 65535 (--port or INBOX_PORT)')
+}
+
 const configuredPassword = process.env.INBOX_PASSWORD
 const password = configuredPassword || randomBytes(24).toString('base64url')
 const workspace = await workspacePath(process.env.INBOX_WORKSPACE || process.cwd())
@@ -30,7 +35,6 @@ const attachmentStorageBytes = attachmentStorageMiB * 1024 * 1024
 const attachmentRoute = '/api/messages/with-attachments'
 // Bun mounts an embedded directory under its basename in the compiled executable.
 const webRoot = resolve(import.meta.dirname, Bun.embeddedFiles.length ? 'web' : '../../dist/web')
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid INBOX_PORT')
 if (!Number.isInteger(attachmentStorageMiB) || attachmentStorageMiB < 1 || !Number.isSafeInteger(attachmentStorageBytes)) {
   throw new Error('Invalid INBOX_ATTACHMENT_STORAGE_MIB')
 }

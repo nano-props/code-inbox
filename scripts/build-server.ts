@@ -9,7 +9,7 @@ if (!webIndex?.isFile()) throw new Error('Build the frontend first with bun run 
 
 const executable = process.platform === 'win32' ? 'dist/code-inbox.exe' : 'dist/code-inbox'
 const result = await Bun.build({
-  entrypoints: ['src/server/main.ts'],
+  entrypoints: ['src/server/cli.ts'],
   target: 'bun',
   minify: true,
   compile: {

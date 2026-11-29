@@ -11,7 +11,7 @@
     "build": "bun run build:web && bun run build:server",
     "build:web": "vite build",
     "build:server": "bun scripts/build-server.ts",
-    "start": "bun src/server/main.ts",
+    "start": "bun src/server/cli.ts serve",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,7 +1,7 @@
 import { execa } from 'execa'
 
 const options = { stdio: 'inherit', reject: false, forceKillAfterDelay: 6000 } as const
-const server = execa(process.execPath, ['src/server/main.ts'], options)
+const server = execa(process.execPath, ['src/server/cli.ts', 'serve'], options)
 const web = execa(process.execPath, ['node_modules/vite/bin/vite.js'], options)
 let stopping = false
 
