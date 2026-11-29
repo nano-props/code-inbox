@@ -1,33 +1,20 @@
 # Code Inbox
 
-A browser chat for Codex with workspace switching, conversation history, and streaming replies.
+在浏览器里使用 Codex。切换工作区，随时回到之前的对话。
 
-## Build and run
+## 快速开始
 
-Code Inbox supports modern Linux and macOS. Build with Bun 1.4.5 or newer.
-On the machine running Inbox, install a recent Codex CLI,
-make it available on PATH or via `INBOX_CODEX_BIN`, and run `codex login` as the user who will run Inbox.
-
-Run these commands to install dependencies, build, and start the server.
+需要 Linux 或 macOS、Bun 1.4.5 或更新版本，以及较新版本的 Codex CLI。启动前先运行 `codex login`。
 
 ```sh
 bun install
 ./serve.sh
 ```
 
-To start an existing build, run `./dist/code-inbox serve`.
-If the binary is on PATH, run `code-inbox serve`.
-Use `code-inbox -h`, `code-inbox serve -h`, or `code-inbox --version` for command information.
+打开 [http://127.0.0.1:4310](http://127.0.0.1:4310)，用启动日志里的密码或自设的 `INBOX_PASSWORD` 登录。
 
-Open `http://127.0.0.1:4310` and sign in with
-`INBOX_PASSWORD` or the generated password printed at startup when that variable is empty or unset.
+## 本地开发
 
-## Develop
+运行 `bun run dev`，打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。
 
-```sh
-bun run dev
-```
-
-Open `http://127.0.0.1:5173`.
-
-See the [user guide](docs/usage.md) and [server guide](docs/server.md).
+[使用指南](docs/usage.md) · [服务端指南](docs/server.md)
