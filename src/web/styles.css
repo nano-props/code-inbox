@@ -310,7 +310,7 @@ button:disabled {
   background: var(--goblin-surface-canvas);
 }
 .chat-heading {
-  background: var(--goblin-surface-navigation);
+  background: var(--goblin-surface-raised);
 }
 .chat-heading h1 {
   font-size: 0.9rem;
