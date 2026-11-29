@@ -1,8 +1,7 @@
 import { i18n, t } from '../i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
-import { Archive, ChevronDown, LogOut, MessageCircle, Plus, Search } from '@lucide/vue'
+import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
 import inboxIcon from '../inbox-icon.svg?no-inline'
-import { useAuth } from '../stores/auth.ts'
 import { titleFor, useInbox } from '../stores/inbox.ts'
 import { usePreferences } from '../stores/preferences.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
@@ -24,7 +23,6 @@ export const ConversationSidebar = defineComponent({
   emits: ['reveal', 'openChat'],
   setup(_, { emit }) {
     const inbox = useInbox()
-    const auth = useAuth()
     const preferences = usePreferences()
     const filter = ref('')
     const searchOpen = ref(false)
@@ -173,21 +171,6 @@ export const ConversationSidebar = defineComponent({
             )}
           </div>
           <AppearanceSettings />
-          {auth.required && (
-            <button
-              class="icon-button"
-              type="button"
-              aria-label={t('signOut')}
-              title={t('signOut')}
-              disabled={auth.busy}
-              onClick={async () => {
-                await auth.signOut()
-                if (auth.phase === 'ready' && auth.error) inbox.error = auth.error
-              }}
-            >
-              <LogOut size={16} />
-            </button>
-          )}
         </div>
       </aside>
     )

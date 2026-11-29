@@ -1,6 +1,6 @@
-import { languages, t } from '../i18n/index.ts'
+import { displayError, languages, t } from '../i18n/index.ts'
 import { defineComponent } from 'vue'
-import { Check, ChevronDown, Settings, X } from '@lucide/vue'
+import { Check, ChevronDown, LogOut, Settings, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -21,6 +21,7 @@ import {
   SelectValue,
   SelectViewport,
 } from 'reka-ui'
+import { useAuth } from '../stores/auth.ts'
 import { modes, palettes, usePreferences } from '../stores/preferences.ts'
 import { ScrollArea } from './ScrollArea.tsx'
 
@@ -71,6 +72,7 @@ const SettingSelect = defineComponent<SettingSelectProps>({
 
 export const AppearanceSettings = defineComponent({
   setup() {
+    const auth = useAuth()
     const preferences = usePreferences()
     return () => (
       <DialogRoot>
@@ -111,6 +113,15 @@ export const AppearanceSettings = defineComponent({
                 options={[{ id: 'auto', label: t('system') }, ...languages]}
                 onChange={preferences.setLanguage}
               />
+              {auth.required && (
+                <div class="settings-row settings-account">
+                  <button class="quiet-button" type="button" disabled={auth.busy} onClick={() => void auth.signOut()}>
+                    <LogOut size={16} aria-hidden="true" />
+                    {t('signOut')}
+                  </button>
+                  {auth.error && <p class="settings-account-error" role="alert">{displayError(auth.error)}</p>}
+                </div>
+              )}
             </ScrollArea>
           </DialogContent>
         </DialogPortal>
