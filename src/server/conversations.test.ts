@@ -7,6 +7,7 @@ import { openAttachmentStore } from './attachments.ts'
 import { CodexRequestError } from './codex.ts'
 import type { Codex } from './codex.ts'
 import { conversations } from './conversations.ts'
+import type { ConversationEvent } from './conversations.ts'
 
 const thread = { id: 'thread', cwd: '/workspace', preview: '', updatedAt: 0 }
 const turn = { id: 'turn', status: 'inProgress', items: [] }
@@ -66,6 +67,9 @@ async function setup() {
       if (method === 'thread/list') {
         return { data: [], nextCursor: null } as T
       }
+      if (['thread/name/set', 'thread/archive', 'thread/unarchive', 'thread/delete'].includes(method)) {
+        return {} as T
+      }
       if (method === 'turn/start') {
         lateRejection = onLateRejection
         turnStarted?.()
@@ -89,6 +93,56 @@ async function setup() {
 
 afterEach(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true })
+})
+
+test('conversation mutations notify only their workspace, including stored threads without a runtime', async () => {
+  const { chat, emit } = await setup()
+  const updates: ConversationEvent[] = []
+  const unrelated: ConversationEvent[] = []
+  const unsubscribe = chat.subscribe(thread.cwd, (event) => updates.push(event))
+  chat.subscribe('/other-workspace', (event) => unrelated.push(event))
+
+  const rename = await chat.rename(thread.cwd, thread.id, 'Updated title')
+  const archive = await chat.changeThread(thread.cwd, thread.id, 'archive')
+  emit({ method: 'thread/archived', params: { threadId: thread.id } })
+  const restore = await chat.changeThread(thread.cwd, thread.id, 'unarchive')
+  const remove = await chat.changeThread(thread.cwd, thread.id, 'delete')
+  unsubscribe()
+  await chat.rename(thread.cwd, thread.id, 'After disconnect')
+
+  expect(updates).toEqual([rename, archive, restore, remove])
+  expect(updates.map((event) => 'revision' in event && event.revision)).toEqual([1, 2, 3, 4])
+  expect(unrelated).toEqual([])
+})
+
+test('a rename publishes once when Codex also reports the name change', async () => {
+  const { chat, emit } = await setup()
+  await chat.send(thread.cwd, thread.id, 'hello')
+  const updates: ConversationEvent[] = []
+  chat.subscribe(thread.cwd, (event) => updates.push(event))
+  const renamed = await chat.rename(thread.cwd, thread.id, 'Updated title')
+  emit({ method: 'thread/name/updated', params: { threadId: thread.id, threadName: 'Updated title' } })
+  expect(renamed).toEqual({ type: 'threadRenamed', threadId: thread.id, name: 'Updated title', revision: 1 })
+  expect(updates).toEqual([renamed])
+})
+
+test('approvals resolve once and only turn boundaries invalidate the thread list', async () => {
+  const { chat, emit } = await setup()
+  const updates: ConversationEvent[] = []
+  chat.subscribe(thread.cwd, (event) => updates.push(event))
+  await chat.send(thread.cwd, thread.id, 'hello')
+  const params = { threadId: thread.id, itemId: 'command' }
+  emit({ id: 1, method: 'item/commandExecution/requestApproval', params })
+  chat.decide(thread.cwd, thread.id, '1', true)
+  const resolved = chat.live(thread.id)
+  const eventCount = updates.length
+  emit({ method: 'serverRequest/resolved', params: { threadId: thread.id, requestId: 1 } })
+  expect(chat.live(thread.id)).toBe(resolved)
+  expect(updates).toHaveLength(eventCount)
+  expect(updates.filter(({ type }) => type === 'threadListInvalidated')).toHaveLength(1)
+
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+  expect(updates.filter(({ type }) => type === 'threadListInvalidated')).toHaveLength(2)
 })
 
 test('model catalogs follow workspace configuration and include all picker-visible pages', async () => {

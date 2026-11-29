@@ -9,7 +9,7 @@ import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { getMimeType } from 'hono/utils/mime'
-import type { SendOptions, ThreadAction } from '../shared/chat.ts'
+import type { SendOptions } from '../shared/chat.ts'
 import { attachmentLimitError, maxAttachmentBatchBytes } from '../shared/attachments.ts'
 import { AppError } from '../shared/errors.ts'
 import { inboxPaths, messageResultHeader } from '../shared/web-routes.ts'
@@ -17,6 +17,7 @@ import { startCodex } from './codex.ts'
 import { inboxAuth } from './auth.ts'
 import { openAttachmentStore } from './attachments.ts'
 import { conversations } from './conversations.ts'
+import { conversationEvents } from './conversation-events.ts'
 import { openWorkspaces, workspacePath } from './workspaces.ts'
 
 const host = process.env.INBOX_HOST || '127.0.0.1'
@@ -238,13 +239,11 @@ if (!shutdown.signal.aborted) {
     const body = await c.req.json().catch(() => null)
     const name = typeof body?.name === 'string' ? body.name.trim() : ''
     if (!name || name.length > 120) throw new AppError('invalidTitle')
-    await chat.rename(requestWorkspace(c).path, c.req.param('id'), name)
-    return c.json({ ok: true })
+    return c.json(await chat.rename(requestWorkspace(c).path, c.req.param('id'), name))
   })
   for (const action of ['archive', 'unarchive', 'delete'] as const) {
     app.post(`/api/threads/:id/${action}`, async (c) => {
-      await chat.changeThread(requestWorkspace(c).path, c.req.param('id'), action)
-      return c.json({ ok: true })
+      return c.json(await chat.changeThread(requestWorkspace(c).path, c.req.param('id'), action))
     })
   }
   app.post('/api/threads/:id/approval', async (c) => {
@@ -258,56 +257,7 @@ if (!shutdown.signal.aborted) {
   app.get('/api/events', (c) => {
     const { id, path } = requestWorkspace(c)
     const signal = AbortSignal.any([c.req.raw.signal, shutdown.signal])
-    const encoder = new TextEncoder()
-    const dirty = new Map<string, number>()
-    const changedThreads = new Map<string, ThreadAction>()
-    let cleanup = () => {}
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const mark = (threadId: string, revision: number) => {
-          if (chat.workspaceFor(threadId) === path) dirty.set(threadId, revision)
-        }
-        const markChanged = (threadId: string, action: ThreadAction) => {
-          dirty.delete(threadId)
-          changedThreads.set(threadId, action)
-        }
-        const write = (text: string) => controller.enqueue(encoder.encode(text))
-        const timer = setInterval(() => {
-          if ((controller.desiredSize ?? 0) <= 0) return
-          for (const [threadId, revision] of dirty) {
-            const live = chat.live(threadId)
-            // A completed snapshot can be evicted before its notification is flushed.
-            write(`data: ${JSON.stringify({ threadId, live: { ...live, revision: Math.max(live.revision, revision) } })}\n\n`)
-          }
-          dirty.clear()
-          for (const [threadId, action] of changedThreads) {
-            write(`event: threadChanged\ndata: ${JSON.stringify({ threadId, action })}\n\n`)
-          }
-          changedThreads.clear()
-        }, 80)
-        const ping = setInterval(() => {
-          if (!auth.authenticated(c) || !registry.get(id)) return abort()
-          if ((controller.desiredSize ?? 0) > 0) write(': keepalive\n\n')
-        }, 15_000)
-        const abort = () => {
-          cleanup()
-          controller.close()
-        }
-        cleanup = () => {
-          clearInterval(timer)
-          clearInterval(ping)
-          chat.subscribers.delete(mark)
-          chat.threadChanges.delete(markChanged)
-          signal.removeEventListener('abort', abort)
-        }
-        chat.subscribers.add(mark)
-        chat.threadChanges.add(markChanged)
-        write(': connected\n\n')
-        if (signal.aborted) abort()
-        else signal.addEventListener('abort', abort, { once: true })
-      },
-      cancel() { cleanup() },
-    })
+    const stream = conversationEvents(chat, path, signal, () => auth.authenticated(c) && Boolean(registry.get(id)))
     return new Response(stream, {
       headers: { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' },
     })

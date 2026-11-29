@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import type { LiveThread, Turn } from '../../shared/chat.ts'
+import type { LiveThread, Turn, WorkspaceEvent } from '../../shared/chat.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
 import type { History } from '../api.ts'
@@ -31,7 +31,12 @@ async function openInbox(
   initial: RouteLocationRaw = { name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } },
   overrides: Partial<typeof api> = {},
 ) {
-  const stream = { onopen: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {}, addEventListener() {} }
+  const stream = {
+    onopen: () => {}, onerror: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {},
+    publish(event: WorkspaceEvent) {
+      this.onmessage(new MessageEvent('message', { data: JSON.stringify(event) }))
+    },
+  }
   Object.assign(api, {
     history: read,
     events: () => stream,
@@ -128,7 +133,7 @@ test('loading more conversations preserves the visible list and retries the same
   await loading
   expect(store.loadingMore).toBe(false)
   expect(store.threads).toEqual([thread])
-  expect(cursors).toEqual([undefined, undefined, 'earlier'])
+  expect(cursors).toEqual([undefined, 'earlier'])
 
   api.threads = async (_workspace, cursor) => cursor
     ? { data: [earlier], nextCursor: null }
@@ -171,10 +176,17 @@ test('archive navigation keeps the list and conversation under the same path', a
 })
 
 test('restoring the open conversation returns to the archive list', async () => {
+  let archived = true
   const { store, router } = await openInbox(
-    async () => ({ ...history(1, 0, null), archived: true }),
+    async () => ({ ...history(1, 0, null), archived }),
     '/workspaces/work/archive/threads/thread',
-    { changeThread: async () => {} },
+    {
+      changeThread: async (_workspace, threadId, action) => {
+        archived = false
+        return { type: 'threadPlacementChanged', threadId, action, revision: 1 }
+      },
+      threads: async () => ({ data: archived ? [thread] : [], nextCursor: null }),
+    },
   )
   expect(store.showArchived).toBe(true)
   expect(store.selectedId).toBe(thread.id)
@@ -199,6 +211,7 @@ test('a new conversation finishing after the user returns to the list does not r
 
   await store.showConversationList()
   expect(store.outgoingMessage).toBeUndefined()
+  api.threads = async () => ({ data: [created, thread], nextCursor: null })
   sent.resolve({ thread: created, live: { revision: 0, approvals: [] } })
   await sending
 
@@ -254,9 +267,7 @@ test('only live input for the same receipt replaces the sending bubble before co
   store.draft = 'same text'
   const sending = store.send()
   const input = { id: 'input', role: 'user', text: 'same text' } as const
-  const publish = (live: LiveThread) => stream.onmessage(new MessageEvent('message', {
-    data: JSON.stringify({ threadId: thread.id, live }),
-  }))
+  const publish = (live: LiveThread) => stream.publish({ type: 'live', threadId: thread.id, live })
 
   publish({ revision: 1, approvals: [], turnReceiptId: 'other-receipt', turn: { ...turn(1), messages: [input] } })
   expect(store.outgoingMessage).toMatchObject({ sending: true, message: { text: input.text } })
@@ -282,6 +293,7 @@ test('a created conversation is selected only after the router accepts its URL',
     return historyRequest.promise
   }, '/workspaces/work/new')
   api.send = async () => ({ thread: created, live: started })
+  api.threads = async () => ({ data: [created, thread], nextCursor: null })
   const removeGuard = router.beforeEach((to) => to.params.threadId !== created.id)
 
   store.draft = 'new conversation'
@@ -294,6 +306,7 @@ test('a created conversation is selected only after the router accepts its URL',
 
   const accepted = { ...thread, id: 'accepted' }
   api.send = async () => ({ thread: accepted, live: started })
+  api.threads = async () => ({ data: [accepted, created, thread], nextCursor: null })
   store.draft = 'start another conversation'
   await store.send()
   expect(router.currentRoute.value.fullPath).toBe(`/workspaces/${workspace.id}/threads/${accepted.id}`)
@@ -303,24 +316,147 @@ test('a created conversation is selected only after the router accepts its URL',
   historyRequest.resolve({ ...history(1, 0, null, started), thread: accepted })
 })
 
-test('the first SSE connection catches up a turn that completed before subscription', async () => {
-  let current = history(1, 0, null, { revision: 1, approvals: [], turn: turn(1, 'inProgress') })
-  const { store, stream } = await openInbox(async () => current)
-  expect(store.active).toBe(true)
-  current = history(1, 1, null, { revision: 2, approvals: [], turn: turn(1) })
+test('HTTP renders the workspace while SSE waits for its first response', async () => {
+  const { store, stream } = await openInbox(async () => history(1, 1, null))
+  expect(store.connection).toBe('connecting')
+  expect(store.threadsPhase).toBe('ready')
+  expect(store.conversationPhase).toBe('ready')
+  stream.onerror()
+  expect(store.connection).toBe('offline')
+  expect(store.conversationPhase).toBe('ready')
+})
+
+test('opening the stream reconciles after outstanding initial HTTP reads', async () => {
+  let reads = 0
+  let listings = 0
+  const initialHistory = Promise.withResolvers<History>()
+  const initialList = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
+  const { store, stream } = await openInbox(async () => {
+    reads++
+    if (reads === 1) return initialHistory.promise
+    return history(1, 1, null, { revision: 2, approvals: [], turn: turn(1) })
+  }, undefined, {
+    threads: async () => {
+      listings++
+      if (listings === 1) return initialList.promise
+      return { data: [thread], nextCursor: null }
+    },
+  })
+  stream.onopen()
+  expect(reads).toBe(1)
+  expect(listings).toBe(1)
+  initialHistory.resolve(history(1, 0, null))
+  initialList.resolve({ data: [], nextCursor: null })
+  await Bun.sleep(0)
+  expect(reads).toBe(2)
+  expect(listings).toBe(2)
+  expect(store.turns.map(({ id }) => id)).toEqual(['1'])
+  expect(store.threads).toEqual([thread])
+})
+
+test('a rename updates the list and open conversation without refetching or losing to an older read', async () => {
+  const late = Promise.withResolvers<History>()
+  let listings = 0
+  const { store, stream } = await openInbox(() => late.promise, undefined, {
+    threads: async () => {
+      listings++
+      return { data: [thread], nextCursor: null }
+    },
+  })
+  stream.publish({ type: 'threadRenamed', threadId: thread.id, name: 'New title', revision: 1 })
+  expect(store.threads[0]?.name).toBe('New title')
+  late.resolve(history(1, 0, null))
+  await Bun.sleep(0)
+  expect(store.threadTitle).toBe('New title')
+  expect(listings).toBe(1)
+})
+
+test('a late rename confirmation cannot replace a newer title or mask a fresh HTTP read', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.rename>>>()
+  const { store, stream } = await openInbox(async () => history(1, 0, null), undefined, {
+    rename: () => response.promise,
+  })
+  const pending = store.rename('First title')
+  const rename = { type: 'threadRenamed', threadId: thread.id, name: 'First title', revision: 1 } as const
+  stream.publish({ ...rename, name: 'Second title', revision: 2 })
+  response.resolve(rename)
+  await pending
+  expect(store.threadTitle).toBe('Second title')
+  expect(store.threads[0]?.name).toBe('Second title')
+
+  const fresh = { ...thread, name: 'Third title' }
+  api.history = async () => ({ ...history(1, 0, null), thread: fresh })
+  api.threads = async () => ({ data: [fresh], nextCursor: null })
+  await Promise.all([store.refreshCurrent(), store.refreshList()])
+  expect(store.threadTitle).toBe('Third title')
+  expect(store.threads[0]?.name).toBe('Third title')
+})
+
+test('an offline rename revalidates through HTTP after a server restart', async () => {
+  const { store, stream } = await openInbox(async () => history(1, 0, null))
   stream.onopen()
   await Bun.sleep(0)
-  store.draft = 'follow-up'
-  expect(store.canSend).toBe(true)
-  expect(store.turns.map(({ id }) => id)).toEqual(['1'])
+  stream.publish({ type: 'threadRenamed', threadId: thread.id, name: 'Old server title', revision: 10 })
+  stream.onerror()
+
+  const renamed = { ...thread, name: 'New server title' }
+  api.rename = async () => ({ type: 'threadRenamed', threadId: thread.id, name: renamed.name, revision: 1 })
+  api.history = async () => ({ ...history(1, 0, null), thread: renamed })
+  api.threads = async () => ({ data: [renamed], nextCursor: null })
+  expect(await store.rename(renamed.name)).toBe(true)
+  await Bun.sleep(0)
+  expect(store.threadTitle).toBe(renamed.name)
+  expect(store.threads).toEqual([renamed])
+})
+
+test('list invalidation refreshes changes inside later pages with an unchanged first page', async () => {
+  const older = { ...thread, id: 'older', updatedAt: 1 }
+  const oldest = { ...thread, id: 'oldest' }
+  let tail = [older, oldest]
+  const cursors: (string | undefined)[] = []
+  const { store, stream } = await openInbox(async () => history(1, 0, null), undefined, {
+    threads: async (_workspace, cursor) => {
+      cursors.push(cursor)
+      return cursor ? { data: tail, nextCursor: null } : { data: [thread], nextCursor: 'earlier' }
+    },
+  })
+  await store.loadMore()
+  stream.publish({ type: 'live', threadId: thread.id, live: { revision: 1, approvals: [], turn: turn(1) } })
+  expect(cursors).toEqual([undefined, 'earlier'])
+  tail = [{ ...oldest, updatedAt: 2 }, older]
+  stream.publish({ type: 'threadListInvalidated' })
+  await Bun.sleep(0)
+  expect(cursors).toEqual([undefined, 'earlier', undefined, 'earlier'])
+  expect(store.threads).toEqual([thread, ...tail])
+})
+
+test('a delayed archive response cannot undo a newer restore event', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.changeThread>>>()
+  let archived = false
+  const { store, stream } = await openInbox(async () => history(1, 0, null), '/workspaces/work', {
+    changeThread: () => response.promise,
+    threads: async () => ({ data: archived ? [] : [thread], nextCursor: null }),
+  })
+  const request = store.changeThread(thread.id, 'archive')
+  const archive = { type: 'threadPlacementChanged', threadId: thread.id, action: 'archive', revision: 1 } as const
+  archived = true
+  stream.publish(archive)
+  expect(store.threads).toEqual([])
+  archived = false
+  stream.publish({ ...archive, action: 'unarchive', revision: 2 })
+  await Bun.sleep(0)
+  expect(store.threads).toEqual([thread])
+  response.resolve(archive)
+  await request
+  expect(store.threads).toEqual([thread])
+  await store.refreshList()
+  expect(store.threads).toEqual([thread])
 })
 
 test('an older history response cannot overwrite a newer stream snapshot', async () => {
   const late = Promise.withResolvers<History>()
   const { store, stream } = await openInbox(() => late.promise)
-  stream.onmessage(new MessageEvent('message', {
-    data: JSON.stringify({ threadId: thread.id, live: { revision: 9, approvals: [], turn: turn(1) } }),
-  }))
+  stream.publish({ type: 'live', threadId: thread.id, live: { revision: 9, approvals: [], turn: turn(1) } })
   late.resolve(history(1, 1, null, { revision: 8, approvals: [], turn: turn(1, 'inProgress') }))
   await Bun.sleep(0)
   expect(store.live.revision).toBe(9)
@@ -334,9 +470,7 @@ test('an evicted completion in the event stream reloads the stored turn', async 
   )
   expect(store.active).toBe(true)
   api.history = () => reloaded.promise
-  stream.onmessage(new MessageEvent('message', {
-    data: JSON.stringify({ threadId: thread.id, live: { revision: 2, approvals: [] } }),
-  }))
+  stream.publish({ type: 'live', threadId: thread.id, live: { revision: 2, approvals: [] } })
   expect(store.live.turn?.id).toBe('1')
   expect(store.loading).toBe(false)
   reloaded.resolve(history(1, 1, null))

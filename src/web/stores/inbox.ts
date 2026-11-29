@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
-import type { ApprovalMode, GenerationOptions, LiveThread, Message, SendOptions, Thread, ThreadAction, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../../shared/chat.ts'
+import type { ApprovalMode, GenerationOptions, LiveThread, Message, SendOptions, Thread, ThreadAction, ThreadMutation, Workspace, WorkspaceCatalog, WorkspaceEvent, WorkspaceOrderEdge } from '../../shared/chat.ts'
 import { attachmentLimitError, attachmentName } from '../../shared/attachments.ts'
 import { AppError } from '../../shared/errors.ts'
 import { api } from '../api.ts'
@@ -32,6 +32,10 @@ interface Submission {
   message: Message
   generation?: GenerationOptions
   accepted?: Awaited<ReturnType<typeof api.send>>
+}
+
+interface HistoryRead {
+  pending?: Promise<void>
 }
 
 type LoadPhase = 'idle' | 'loading' | 'ready' | 'error'
@@ -102,10 +106,14 @@ export const useInbox = defineStore('inbox', () => {
   const loading = computed(() => conversationPhase.value === 'loading')
   const loadingOlder = ref(false)
   let events: EventSource | undefined
-  let listTimer: ReturnType<typeof setTimeout> | undefined
+  let listJob: Promise<void> | undefined
+  let pendingListRefresh = false
   let pageCount = 1
-  let listRequest = 0
-  let historyRequest = 0
+  let listGeneration = 0
+  let historyRead: HistoryRead | undefined
+  let metadataRevision = 0
+  const threadNames = new Map<string, Extract<ThreadMutation, { type: 'threadRenamed' }>>()
+  const threadPlacements = new Map<string, Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>()
   let lifecycle = 0
   let streamGeneration = 0
   let resyncLive = false
@@ -164,43 +172,75 @@ export const useInbox = defineStore('inbox', () => {
     live.value = state
   }
 
-  async function refreshList() {
-    const workspaceId = activeWorkspaceId.value
-    if (!workspaceId) return
-    const request = ++listRequest
-    const archived = showArchived.value
-    if (threadsPhase.value !== 'ready') threadsPhase.value = 'loading'
-    threadsError.value = null
-    try {
-      let cursor: string | null = null
-      const entries: Thread[] = []
-      for (let page = 0; page < pageCount; page++) {
-        const result = await api.threads(workspaceId, cursor ?? undefined, archived)
-        if (request !== listRequest) return
-        entries.push(...result.data)
-        cursor = result.nextCursor
-        if (!cursor) break
-      }
-      threads.value = byId(entries)
-      threadCursor.value = cursor
-      threadsPhase.value = 'ready'
-    } catch (cause) {
-      if (request !== listRequest) return
-      if (loadingMore.value) pageCount--
-      if (threadsPhase.value === 'loading') {
-        threadsPhase.value = 'error'
-        threadsError.value = asError(cause)
-      } else {
-        error.value = asError(cause)
-      }
-    } finally {
-      if (request === listRequest) loadingMore.value = false
-    }
+  function withThreadName(thread: Thread, since: number) {
+    const rename = threadNames.get(thread.id)
+    if (!rename || rename.revision <= since || rename.name === thread.name) return thread
+    return { ...thread, name: rename.name }
   }
 
-  function syncList() {
-    clearTimeout(listTimer)
-    listTimer = setTimeout(() => void refreshList(), 350)
+  function isInList(thread: Thread, since: number) {
+    const placement = threadPlacements.get(thread.id)
+    return !placement || placement.revision <= since ||
+      placement.action === (showArchived.value ? 'archive' : 'unarchive')
+  }
+
+  function readList(append = false) {
+    const workspaceId = activeWorkspaceId.value
+    if (!workspaceId) return
+    if (listJob) {
+      pendingListRefresh = true
+      return listJob
+    }
+
+    const generation = listGeneration
+    const connectionGeneration = streamGeneration
+    const isCurrent = () => generation === listGeneration && connectionGeneration === streamGeneration
+    const archived = showArchived.value
+    const revisionAtStart = metadataRevision
+    if (threadsPhase.value !== 'ready') threadsPhase.value = 'loading'
+    threadsError.value = null
+    listJob = (async () => {
+      try {
+        let cursor = append ? threadCursor.value : null
+        const pageLimit = append ? 1 : pageCount
+        const entries: Thread[] = []
+        let pages = 0
+        do {
+          const page = await api.threads(workspaceId, cursor ?? undefined, archived)
+          if (!isCurrent()) return
+          entries.push(...page.data)
+          cursor = page.nextCursor
+          pages++
+        } while (cursor && pages < pageLimit)
+        // An event can update an earlier page while a later page is loading.
+        const rows = entries.filter((thread) => isInList(thread, revisionAtStart))
+          .map((thread) => withThreadName(thread, revisionAtStart))
+        threads.value = byId(append ? [...threads.value, ...rows] : rows)
+        pageCount = append ? pageCount + pages : pages
+        threadCursor.value = cursor
+        threadsPhase.value = 'ready'
+      } catch (cause) {
+        if (!isCurrent()) return
+        if (threadsPhase.value === 'loading') {
+          threadsPhase.value = 'error'
+          threadsError.value = asError(cause)
+        } else {
+          error.value = asError(cause)
+        }
+      }
+    })().finally(() => {
+      if (generation !== listGeneration) return
+      listJob = undefined
+      loadingMore.value = false
+      if (!pendingListRefresh) return
+      pendingListRefresh = false
+      return refreshList()
+    })
+    return listJob
+  }
+
+  function refreshList() {
+    return readList()
   }
 
   function openThread(id: string | null) {
@@ -211,6 +251,7 @@ export const useInbox = defineStore('inbox', () => {
       : undefined
     const seedLive = attempt?.streamGeneration === streamGeneration ? seed?.live : undefined
     ++navigation.value
+    historyRead = undefined
     selectedId.value = id
     selected.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
     live.value = seedLive ?? emptyLive
@@ -288,12 +329,13 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function resetList() {
-    ++listRequest
+    ++listGeneration
+    listJob = undefined
+    pendingListRefresh = false
     pageCount = 1
-    clearTimeout(listTimer)
     threads.value = []
     threadCursor.value = null
-    threadsPhase.value = 'idle'
+    threadsPhase.value = activeWorkspaceId.value ? 'loading' : 'idle'
     threadsError.value = null
     loadingMore.value = false
     void refreshList()
@@ -329,9 +371,11 @@ export const useInbox = defineStore('inbox', () => {
     if (id) syncApprovalMode(id)
     activeWorkspaceId.value = id
     remember(workspaceKey, id)
+    ++streamGeneration
+    resetThreadMutations()
+    connect(id)
     openThread(thread)
     resetList()
-    connect(id)
   }
 
   function switchWorkspace(id: string) {
@@ -481,10 +525,9 @@ export const useInbox = defineStore('inbox', () => {
         !showArchived.value &&
         !threads.value.some((thread) => thread.id === result.thread.id)
       ) {
-        ++listRequest
-        threads.value = [result.thread, ...threads.value]
+        threads.value = [withThreadName(result.thread, 0), ...threads.value]
       }
-      if (workspaceId === activeWorkspaceId.value) syncList()
+      if (workspaceId === activeWorkspaceId.value && connection.value !== 'online') void refreshList()
       if (attempt.version === navigation.value) {
         if (!id) {
           await goTo(workspaceId, { threadId: result.thread.id, list: 'workspace' }, { replace: true })
@@ -512,19 +555,31 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  async function refreshCurrent() {
+  function refreshCurrent() {
     const id = selectedId.value
     if (!id) return
-    const version = navigation.value
-    const request = ++historyRequest
+    const read: HistoryRead = {}
+    historyRead = read
+    read.pending = readCurrentHistory(id, read).finally(() => {
+      read.pending = undefined
+    })
+    return read.pending
+  }
+
+  async function readCurrentHistory(id: string, read: HistoryRead) {
     const revision = live.value.revision
-    const isCurrent = () => version === navigation.value && request === historyRequest && id === selectedId.value
+    const metadataAtStart = metadataRevision
+    const isCurrent = () => historyRead === read
     if (conversationPhase.value === 'error') conversationPhase.value = 'loading'
     conversationError.value = null
     try {
       const result = await api.history(activeWorkspaceId.value, id)
       if (!isCurrent()) return
-      const list = result.archived ? 'archive' : 'workspace'
+      const placement = threadPlacements.get(id)
+      const action = placement && placement.revision > metadataAtStart ? placement.action : undefined
+      if (action === 'delete') return
+      const archived = action ? action === 'archive' : result.archived
+      const list = archived ? 'archive' : 'workspace'
       if (list !== listView.value) {
         const failure = await goTo(activeWorkspaceId.value, { threadId: id, list }, {
           replace: true, reportError: false,
@@ -540,7 +595,7 @@ export const useInbox = defineStore('inbox', () => {
         { turns: result.turns.toReversed(), nextCursor: result.nextCursor },
         !resyncLive && (live.value.revision > revision || live.value.revision > snapshot.revision),
       )
-      selected.value = result.thread
+      selected.value = withThreadName(result.thread, metadataAtStart)
       acceptLive(snapshot, { rememberPrevious: false, fromSync: true })
       conversationPhase.value = 'ready'
     } catch (cause) {
@@ -556,29 +611,58 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
+  function applyLiveSnapshot(threadId: string, snapshot: LiveThread) {
+    const latestRevision = Math.max(live.value.revision, evictedLive?.revision ?? 0)
+    if (threadId !== selectedId.value || (!resyncLive && snapshot.revision < latestRevision)) return
+
+    const previous = live.value.turn
+    // Keep the visible turn until history supplies its replacement.
+    evictedLive = !snapshot.turn && previous ? snapshot : undefined
+    if (!evictedLive) {
+      acceptLive(snapshot, { fromSync: true })
+      if (!loading.value && conversationPhase.value === 'ready') conversationError.value = null
+    }
+    if (!snapshot.turn || (previous?.status === 'inProgress' && previous.id !== snapshot.turn.id)) {
+      void refreshCurrent()
+    }
+  }
+
   function connect(workspaceId: string) {
     events?.close()
     events = undefined
     connection.value = 'connecting'
     if (!workspaceId) return
     let opened = false
+    let checkingCatalog = false
     const stream = api.events(workspaceId)
     events = stream
     stream.onopen = () => {
       if (stream !== events) return
-      connection.value = 'online'
-      if (opened) {
+      if (opened || connection.value === 'offline') {
         ++streamGeneration
+        historyRead = undefined
         resyncLive = true
         evictedLive = undefined
+        resetThreadMutations()
       }
       opened = true
-      syncList()
-      void refreshCurrent()
+      connection.value = 'online'
+      void refreshList()
+      const initialRead = historyRead
+      if (!initialRead?.pending) {
+        void refreshCurrent()
+      } else {
+        // Reconcile after the initial HTTP read without issuing overlapping reads.
+        void initialRead.pending.then(() => {
+          if (stream === events && connection.value === 'online' && historyRead === initialRead) void refreshCurrent()
+        })
+      }
     }
     stream.onerror = () => {
       if (stream !== events) return
       connection.value = 'offline'
+      if (checkingCatalog) return
+      checkingCatalog = true
       const previousCatalog = currentCatalog
       void api.workspaces().then(
         (catalog) => {
@@ -588,53 +672,77 @@ export const useInbox = defineStore('inbox', () => {
           if (router) applyRoute(router.currentRoute.value)
         },
         () => {},
-      )
+      ).finally(() => { checkingCatalog = false })
     }
     stream.onmessage = (event) => {
       if (stream !== events) return
-      const payload: { threadId: string; live: LiveThread } = JSON.parse(event.data)
-      const latestRevision = Math.max(live.value.revision, evictedLive?.revision ?? 0)
-      if (payload.threadId === selectedId.value && (resyncLive || payload.live.revision >= latestRevision)) {
-        const previous = live.value.turn
-        // Keep the visible turn until history supplies its replacement.
-        evictedLive = !payload.live.turn && previous ? payload.live : undefined
-        if (!evictedLive) {
-          acceptLive(payload.live, { fromSync: true })
-          if (!loading.value && conversationPhase.value === 'ready') conversationError.value = null
-        }
-        if (!payload.live.turn || (previous?.status === 'inProgress' && previous.id !== payload.live.turn.id)) {
-          void refreshCurrent()
-        }
+      const update = JSON.parse(event.data) as WorkspaceEvent
+      switch (update.type) {
+        case 'live':
+          applyLiveSnapshot(update.threadId, update.live)
+          break
+        case 'threadListInvalidated':
+          if (!showArchived.value) void refreshList()
+          break
+        case 'threadRenamed':
+        case 'threadPlacementChanged':
+          applyThreadMutation(update)
+          break
       }
-      if (payload.live.turn?.status !== 'inProgress') syncList()
     }
-    stream.addEventListener('threadChanged', (event: MessageEvent<string>) => {
-      if (stream !== events) return
-      const { threadId, action }: { threadId: string; action: ThreadAction } = JSON.parse(event.data)
-      applyThreadChange(threadId, action)
-    })
   }
 
-  function applyThreadChange(id: string, action: ThreadAction) {
-    if (action === 'delete') clearConversationDraft(activeWorkspaceId.value, id)
-    const movesOutOfView = action === (showArchived.value ? 'unarchive' : 'archive')
-    if (action === 'delete' || movesOutOfView) {
-      ++listRequest
-      threads.value = threads.value.filter((thread) => thread.id !== id)
-      if (router?.currentRoute.value.params.threadId === id) {
+  function resetThreadMutations() {
+    metadataRevision = 0
+    threadNames.clear()
+    threadPlacements.clear()
+  }
+
+  function applyThreadMutation(mutation: ThreadMutation) {
+    const { threadId, revision } = mutation
+    metadataRevision = Math.max(metadataRevision, revision)
+    if (mutation.type === 'threadRenamed') {
+      if ((threadNames.get(threadId)?.revision ?? 0) >= revision) return
+      threadNames.set(threadId, mutation)
+      threads.value = threads.value.map((thread) => thread.id === threadId ? withThreadName(thread, 0) : thread)
+      if (selected.value?.id === threadId) selected.value = withThreadName(selected.value, 0)
+      return
+    }
+
+    if ((threadPlacements.get(threadId)?.revision ?? 0) >= revision) return
+    threadPlacements.set(threadId, mutation)
+    if (mutation.action === 'delete') clearConversationDraft(activeWorkspaceId.value, threadId)
+    const entersList = mutation.action === (showArchived.value ? 'archive' : 'unarchive')
+    if (!entersList) {
+      threads.value = threads.value.filter((thread) => thread.id !== threadId)
+      if (router?.currentRoute.value.params.threadId === threadId) {
         void goTo(activeWorkspaceId.value, listView.value, { replace: true })
       }
     }
-    syncList()
+    void refreshList()
+  }
+
+  function canApplyMutationResponse(generation: number) {
+    return generation === streamGeneration && connection.value !== 'offline'
   }
 
   async function changeThread(id: string, action: ThreadAction) {
     const workspaceId = activeWorkspaceId.value
     const run = lifecycle
-    await api.changeThread(workspaceId, id, action)
+    const generation = streamGeneration
+    const mutation = await api.changeThread(workspaceId, id, action)
     if (run !== lifecycle) return
-    if (activeWorkspaceId.value === workspaceId) applyThreadChange(id, action)
-    else if (action === 'delete') clearConversationDraft(workspaceId, id)
+    const sameWorkspace = workspaceId === activeWorkspaceId.value
+    if (sameWorkspace && canApplyMutationResponse(generation)) {
+      applyThreadMutation(mutation)
+      return
+    }
+    if (action === 'delete') clearConversationDraft(workspaceId, id)
+    if (!sameWorkspace) return
+    void refreshList()
+    if (id !== selectedId.value) return
+    if (action === 'delete') void goTo(workspaceId, listView.value, { replace: true })
+    else void refreshCurrent()
   }
 
   function clearConversationDraft(workspaceId: string, id: string) {
@@ -685,11 +793,14 @@ export const useInbox = defineStore('inbox', () => {
 
   function stop() {
     ++lifecycle
-    ++listRequest
+    ++listGeneration
     ++navigation.value
     events?.close()
     events = undefined
-    clearTimeout(listTimer)
+    listJob = undefined
+    pendingListRefresh = false
+    historyRead = undefined
+    resetThreadMutations()
     stopRoute?.()
     stopRoute = undefined
     if (typeof window !== 'undefined') window.removeEventListener('storage', syncApprovalStorage)
@@ -722,21 +833,33 @@ export const useInbox = defineStore('inbox', () => {
     connection.value = 'connecting'
   }
 
-  function loadMore() {
+  function loadMore(): Promise<void> | undefined {
     if (loadingMore.value || !threadCursor.value) return
+    if (listJob) {
+      const generation = listGeneration
+      return listJob.then(() => generation === listGeneration ? loadMore() : undefined)
+    }
     loadingMore.value = true
     error.value = null
-    pageCount++
-    return refreshList()
+    return readList(true)
   }
 
   async function rename(title: string) {
     const id = selectedId.value
     if (!id || !title.trim()) return false
+    const workspaceId = activeWorkspaceId.value
+    const run = lifecycle
+    const generation = streamGeneration
+    const name = title.trim()
     try {
-      await api.rename(activeWorkspaceId.value, id, title)
-      if (selectedId.value === id && selected.value) selected.value = { ...selected.value, name: title }
-      syncList()
+      const mutation = await api.rename(workspaceId, id, name)
+      if (run === lifecycle && workspaceId === activeWorkspaceId.value) {
+        if (canApplyMutationResponse(generation)) applyThreadMutation(mutation)
+        else {
+          void refreshList()
+          if (id === selectedId.value) void refreshCurrent()
+        }
+      }
       return true
     } catch (cause) {
       error.value = asError(cause)

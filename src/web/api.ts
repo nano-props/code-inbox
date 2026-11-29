@@ -1,7 +1,7 @@
 import { AppError, isAppErrorCode } from '../shared/errors.ts'
 import { messageResultHeader } from '../shared/web-routes.ts'
 import { t } from './i18n/index.ts'
-import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
+import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '../shared/chat.ts'
 
 export interface AuthStatus {
   required: boolean
@@ -104,9 +104,9 @@ export const api = {
   messageReceipt: (workspace: string, id: string) => messageRequest('/messages/receipts/' + encodeURIComponent(id), workspace),
   interrupt: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
   rename: (workspace: string, id: string, name: string) =>
-    request(inWorkspace(threadPath(id) + '/name', workspace), { name }),
+    request<Extract<ThreadMutation, { type: 'threadRenamed' }>>(inWorkspace(threadPath(id) + '/name', workspace), { name }),
   changeThread: (workspace: string, id: string, action: ThreadAction) =>
-    request(inWorkspace(threadPath(id) + '/' + action, workspace), {}),
+    request<Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>(inWorkspace(threadPath(id) + '/' + action, workspace), {}),
   decide: (workspace: string, threadId: string, id: string, accept: boolean) =>
     request(inWorkspace(threadPath(threadId) + '/approval', workspace), { id, accept }),
 }

@@ -106,6 +106,16 @@ export interface LiveThread {
   approvals: Approval[]
 }
 
+export type ThreadMutation = { threadId: string; revision: number } & (
+  | { type: 'threadRenamed'; name: string }
+  | { type: 'threadPlacementChanged'; action: ThreadAction }
+)
+
+export type WorkspaceEvent =
+  | { type: 'live'; threadId: string; live: LiveThread }
+  | { type: 'threadListInvalidated' }
+  | ThreadMutation
+
 export interface Page<T> {
   data: T[]
   nextCursor: string | null

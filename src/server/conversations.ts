@@ -1,4 +1,4 @@
-import type { Approval, FileChange, LiveThread, Message, ModelCatalog, ModelOption, Page, PlanStep, SendOptions, Thread, ThreadAction, Turn, TurnActivity } from '../shared/chat.ts'
+import type { Approval, FileChange, LiveThread, Message, ModelCatalog, ModelOption, Page, PlanStep, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, TurnActivity, WorkspaceEvent } from '../shared/chat.ts'
 import { AppError } from '../shared/errors.ts'
 import { attachmentName } from '../shared/attachments.ts'
 import { activityFromItems, appendSummary, mergeActivity, readActivityItem, readFileChanges } from './activity.ts'
@@ -39,6 +39,11 @@ interface ThreadSettings {
 }
 
 const completedRuntimeLimit = 128
+
+export type ConversationEvent = Exclude<WorkspaceEvent, { type: 'live' }>
+  | { type: 'live'; threadId: string; revision: number }
+
+type ConversationListener = (event: ConversationEvent) => void
 
 function chatMessage(item: CodexItem): Message | undefined {
   if (item.type === 'agentMessage') {
@@ -81,8 +86,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   const uploadDir = attachments.directory
   const runtimes = new Map<string, LiveThread>()
   const completedRuntimes = new Set<string>()
-  const subscribers = new Set<(threadId: string, revision: number) => void>()
-  const threadChanges = new Set<(threadId: string, action: ThreadAction) => void>()
+  const subscribers = new Map<string, Set<ConversationListener>>()
   const approvals = new Map<string, { id: string | number; threadId: string; itemId: string }>()
   const fileChanges = new Map<string, Map<string, FileChange[]>>()
   const starting = new Map<string, { id: string; previousTurnId?: string } | undefined>()
@@ -94,6 +98,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     if (!runtimes.has(id) && !starting.has(id)) managed.delete(id)
   })
   let revision = 0
+  let metadataRevision = 0
   const changeNotifications = new Map<string, ThreadAction>([
     ['thread/archived', 'archive'],
     ['thread/unarchived', 'unarchive'],
@@ -101,6 +106,34 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   ])
   function live(threadId: string): LiveThread {
     return runtimes.get(threadId) ?? { approvals: [], revision: 0 }
+  }
+
+  function subscribe(workspace: string, listener: ConversationListener) {
+    const listeners = subscribers.get(workspace) ?? new Set<ConversationListener>()
+    listeners.add(listener)
+    subscribers.set(workspace, listeners)
+    return () => {
+      if (listeners.delete(listener) && !listeners.size) subscribers.delete(workspace)
+    }
+  }
+
+  function publish(workspace: string, event: ConversationEvent) {
+    for (const listener of subscribers.get(workspace) ?? []) listener(event)
+  }
+
+  function changeThreadPlacement(workspace: string, threadId: string, action: ThreadAction) {
+    if (action !== 'unarchive') {
+      for (const approval of live(threadId).approvals) approvals.delete(approval.id)
+      runtimes.delete(threadId)
+      completedRuntimes.delete(threadId)
+      fileChanges.delete(threadId)
+      freshThreads.delete(threadId)
+      managed.delete(threadId)
+      receipts.forgetThread(threadId)
+    }
+    const mutation = { type: 'threadPlacementChanged', threadId, action, revision: ++metadataRevision } as const
+    publish(workspace, mutation)
+    return mutation
   }
 
   function pruneCompletedRuntimes() {
@@ -129,7 +162,14 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     if (state.turn && state.turn.status !== 'inProgress' && !state.approvals.length) {
       completedRuntimes.add(threadId)
     }
-    for (const notify of subscribers) notify(threadId, snapshot.revision)
+    const workspace = managed.get(threadId)
+    if (workspace !== undefined) {
+      publish(workspace, { type: 'live', threadId, revision: snapshot.revision })
+      if (state.turn && (turnId !== previous.turn?.id ||
+        (previous.turn?.status === 'inProgress' && state.turn.status !== 'inProgress'))) {
+        publish(workspace, { type: 'threadListInvalidated' })
+      }
+    }
     pruneCompletedRuntimes()
   }
 
@@ -162,6 +202,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
 
   function removeApproval(threadId: string, requestId: string | number) {
     const key = JSON.stringify(requestId)
+    if (approvals.get(key)?.threadId !== threadId) return
     approvals.delete(key)
     const state = live(threadId)
     update(threadId, { ...state, approvals: state.approvals.filter((item) => item.id !== key) })
@@ -228,21 +269,13 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       return
     }
     if (!threadId || !event) return
+    const workspace = managed.get(threadId)
     const change = method ? changeNotifications.get(method) : undefined
     if (change) {
-      if (change !== 'unarchive') {
-        for (const approval of live(threadId).approvals) approvals.delete(approval.id)
-        runtimes.delete(threadId)
-        completedRuntimes.delete(threadId)
-        fileChanges.delete(threadId)
-        freshThreads.delete(threadId)
-        managed.delete(threadId)
-        receipts.forgetThread(threadId)
-      }
-      for (const notify of threadChanges) notify(threadId, change)
+      if (workspace !== undefined && !changing.has(threadId)) changeThreadPlacement(workspace, threadId, change)
       return
     }
-    if (!managed.has(threadId)) return
+    if (workspace === undefined) return
     switch (method) {
       case 'turn/started':
         receipts.confirmTurn(threadId, event.turn.id)
@@ -304,10 +337,6 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
         break
       case 'serverRequest/resolved':
         removeApproval(threadId, event.requestId)
-        break
-      case 'thread/status/changed':
-      case 'thread/name/updated':
-        for (const notify of subscribers) notify(threadId, live(threadId).revision)
         break
     }
   })
@@ -464,8 +493,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
 
   return {
     live,
-    subscribers,
-    threadChanges,
+    subscribe,
     workspaceFor: (threadId: string) => managed.get(threadId),
     async models(workspace: string, provider?: string): Promise<ModelCatalog> {
       const config = provider ? undefined : (await codex.request<{
@@ -529,6 +557,12 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
     async rename(workspace: string, threadId: string, name: string) {
       await read(workspace, threadId)
       await codex.request('thread/name/set', { threadId, name })
+      // Publish the confirmed app command once, for stored and live threads alike.
+      const fresh = freshThreads.get(threadId)
+      if (fresh) freshThreads.set(threadId, { ...fresh, name })
+      const mutation = { type: 'threadRenamed', threadId, name, revision: ++metadataRevision } as const satisfies ThreadMutation
+      publish(workspace, mutation)
+      return mutation
     },
     async changeThread(workspace: string, threadId: string, action: ThreadAction) {
       if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') throw new AppError('replyRunning')
@@ -537,6 +571,7 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
       try {
         await read(workspace, threadId)
         await codex.request(`thread/${action}`, { threadId })
+        return changeThreadPlacement(workspace, threadId, action)
       } finally {
         changing.delete(threadId)
       }
