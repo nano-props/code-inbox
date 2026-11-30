@@ -3,7 +3,7 @@ import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 
 const cookieName = 'code-inbox-session'
-const lifetimeSeconds = 24 * 60 * 60
+const lifetimeSeconds = 365 * 24 * 60 * 60
 const tokenPattern = /^(v1\.(\d{1,12})\.[A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/
 
 const digest = (value: string) => createHash('sha256').update(value).digest()

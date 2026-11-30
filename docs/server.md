@@ -37,10 +37,10 @@ Sign in through the Code Inbox login page. A nonempty `INBOX_PASSWORD` takes pre
 `password` file in the data directory. When the environment variable is unset or empty and the file
 is missing, the server generates a random password, saves it with permissions `0600`, and prints
 it in the startup log. Later starts reuse the saved password. Only newly generated passwords are logged.
-The browser stores a signed HttpOnly cookie for up to 24 hours. The server verifies the cookie
-using the current password on every request. The cookie remains valid across restarts when
-the active password stays the same. Signing out clears the cookie in that browser. A copy of the
-cookie remains valid until it expires or the server password changes.
+The browser stores a signed HttpOnly cookie for up to 365 days after sign-in. The server
+verifies the cookie using the current password on every request. The cookie remains valid across
+restarts when the active password stays the same. Signing out clears the cookie in that browser.
+A copy of the cookie remains valid until it expires or the server password changes.
 API clients can send `Authorization: Bearer <password>`.
 
 `GET /api/version` uses the same authentication and returns the running server’s package version
