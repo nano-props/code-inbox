@@ -8,7 +8,7 @@ The server supports modern Linux and macOS. Use Bun 1.4.5 or newer to build or r
 
 The server launches one Codex App Server through Execa and exchanges JSON-RPC messages over stdio. The Vue frontend receives streaming replies and approval requests over server-sent events. Stopping the server with Ctrl+C or SIGTERM stops its App Server child.
 
-Conversation history requires App Server support for `thread/turns/list`.
+Thread history requires App Server support for `thread/turns/list`.
 
 To serve a frontend build with the source server, run `bun run build:web` and then `bun run start`.
 `bun run dev` starts Vite and Hono. Set `INBOX_WORKSPACE` before running it to choose an initial workspace.
@@ -42,13 +42,15 @@ verifies the cookie using the current password on every request. The cookie rema
 restarts when the active password stays the same. Signing out clears the cookie in that browser.
 A copy of the cookie remains valid until it expires or the server password changes.
 API clients can send `Authorization: Bearer <password>`.
+The browser checks `GET /api/session` and signs in or out with `POST /api/session/login`
+and `POST /api/session/logout`.
 
 `GET /api/version` uses the same authentication and returns the running server’s package version
 and short Git commit hash, for example `{"version":"0.2.0","commit":"abc1234"}`. The `commit` field
 is `null` when the hash is unavailable. Standalone binaries embed the hash at build time.
 
 For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
-and preserve streaming responses for `/api/events`. An instance grants signed-in users
+and preserve streaming responses for `/api/thread-events`. An instance grants signed-in users
 access to the same backend Codex account and workspace picker.
 
 ## Attachment storage

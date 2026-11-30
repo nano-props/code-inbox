@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { formatBuildInfo } from '#/shared/build-info.ts'
-import { getBuildInfo, readPackageMetadata } from '#/server/build-info.ts'
+import { getBuildInfo, readPackageMetadata } from '#/server/startup/build-info.ts'
 
 const help = `Usage: code-inbox <command> [options]
 

@@ -1,9 +1,8 @@
 export const inboxPaths = {
   home: '/',
-  workspace: '/workspaces/:workspaceId',
-  draft: '/workspaces/:workspaceId/new',
+  threads: '/workspaces/:workspaceId/threads',
+  draft: '/workspaces/:workspaceId/draft',
   thread: '/workspaces/:workspaceId/threads/:threadId',
-  archive: '/workspaces/:workspaceId/archive',
-  archivedThread: '/workspaces/:workspaceId/archive/threads/:threadId',
+  archivedThreads: '/workspaces/:workspaceId/archived-threads',
+  archivedThread: '/workspaces/:workspaceId/archived-threads/:threadId',
 } as const
-export const messageResultHeader = 'X-Inbox-Message-Result'

@@ -1,28 +1,29 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
-import type { inboxAuth } from '#/server/auth.ts'
-import type { conversations } from '#/server/conversations.ts'
-import { authRoutes } from '#/server/routes/auth.ts'
-import { attachmentPath, chatRoutes } from '#/server/routes/chat.ts'
+import type { createSessionAuth } from '#/server/sessions/session-auth.ts'
+import type { createThreadService } from '#/server/threads/thread-service.ts'
+import { sessionRoutes } from '#/server/routes/sessions.ts'
+import { threadRoutes } from '#/server/routes/threads.ts'
 import { webRoutes } from '#/server/routes/web.ts'
 import { workspaceRoutes } from '#/server/routes/workspaces.ts'
-import type { openWorkspaces } from '#/server/workspaces.ts'
+import type { openWorkspaces } from '#/server/workspaces/registry.ts'
+import { messageAttachmentPath, sessionPath } from '#/shared/api-routes.ts'
 import type { BuildInfo } from '#/shared/build-info.ts'
 import { AppError } from '#/shared/errors.ts'
 
 interface AppOptions {
-  auth: ReturnType<typeof inboxAuth>
-  chat: ReturnType<typeof conversations>
+  sessionAuth: ReturnType<typeof createSessionAuth>
+  threadService: ReturnType<typeof createThreadService>
   registry: Awaited<ReturnType<typeof openWorkspaces>>
   buildInfo: BuildInfo
   webRoot: string
   shutdownSignal: AbortSignal
 }
 
-const attachmentRoute = '/api' + attachmentPath
+const attachmentRoute = '/api' + messageAttachmentPath
 
-export function createApp({ auth, chat, registry, buildInfo, webRoot, shutdownSignal }: AppOptions) {
+export function createApp({ sessionAuth, threadService, registry, buildInfo, webRoot, shutdownSignal }: AppOptions) {
   const app = new Hono()
 
   app.use('*', async (c, next) => {
@@ -50,9 +51,9 @@ export function createApp({ auth, chat, registry, buildInfo, webRoot, shutdownSi
   app.use('/api/*', (c, next) => (c.req.path === attachmentRoute ? next() : jsonLimit(c, next)))
 
   // Session endpoints share the API request guards and can be called before signing in.
-  app.route('/api/auth', authRoutes(auth))
+  app.route('/api' + sessionPath, sessionRoutes(sessionAuth))
   app.use('/api/*', async (c, next) => {
-    if (!auth.authenticated(c)) throw new AppError('signInRequired', 401)
+    if (!sessionAuth.isAuthenticated(c)) throw new AppError('signInRequired', 401)
     await next()
   })
   app.onError((error, c) => {
@@ -65,7 +66,7 @@ export function createApp({ auth, chat, registry, buildInfo, webRoot, shutdownSi
 
   app.get('/api/version', (c) => c.json(buildInfo))
   app.route('/api/workspaces', workspaceRoutes(registry))
-  app.route('/api', chatRoutes(chat, registry, auth, shutdownSignal))
+  app.route('/api', threadRoutes(threadService, registry, sessionAuth, shutdownSignal))
   app.route('/', webRoutes(webRoot))
 
   return app

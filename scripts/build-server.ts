@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { readPackageMetadata, readSourceCommit } from '#/server/build-info.ts'
+import { readPackageMetadata, readSourceCommit } from '#/server/startup/build-info.ts'
 
 const packageMetadata = await readPackageMetadata()
 if (!packageMetadata.os.includes(process.platform)) throw new Error('Code Inbox requires Linux or macOS')

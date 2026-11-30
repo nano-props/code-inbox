@@ -1,3 +1,3 @@
-import { startServer } from '#/server/start-server.ts'
+import { startServer } from '#/server/startup/start-server.ts'
 
 await startServer()
