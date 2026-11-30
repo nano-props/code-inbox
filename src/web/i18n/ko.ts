@@ -180,6 +180,7 @@ export const ko = {
   attachmentStorageFull: '첨부 파일 저장 공간이 가득 찼습니다. 관리자에게 정리하거나 한도를 늘려 달라고 요청하세요.',
   invalidTitle: '120자 이내의 제목을 입력하세요',
   invalidApproval: '승인 응답이 올바르지 않습니다',
+  threadNotFound: '대화를 찾을 수 없습니다',
   wrongWorkspace: '현재 작업 공간에 속한 대화가 아닙니다',
   replyRunning: '이 대화에서 이미 응답을 생성 중입니다',
   threadChanging: '이 대화는 업데이트 중입니다',

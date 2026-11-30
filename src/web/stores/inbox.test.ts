@@ -7,6 +7,7 @@ import { AppError } from '#/shared/errors.ts'
 import { api } from '#/web/api.ts'
 import type { History } from '#/web/api.ts'
 import { inboxRouteRecords, showsChat } from '#/web/inbox-routes.ts'
+import { storageKeys } from '#/web/storage.ts'
 import { useInbox } from '#/web/stores/inbox.ts'
 
 const originalApi = { ...api }
@@ -61,6 +62,25 @@ afterEach(() => {
   Object.assign(api, originalApi)
 })
 
+function mockStorage(stored = new Map<string, string>(), writesBlocked = () => false) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (writesBlocked()) throw new Error('Quota exceeded')
+        stored.set(key, value)
+      },
+      removeItem: (key: string) => stored.delete(key),
+    },
+  })
+  return () => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+}
+
 test('startup retries the catalog and waits for the first list before declaring it ready', async () => {
   const listed = Promise.withResolvers<Awaited<ReturnType<typeof api.threads>>>()
   const { store, router } = await openInbox(async () => history(1, 0, null), '/', {
@@ -78,6 +98,133 @@ test('startup retries the catalog and waits for the first list before declaring 
   listed.resolve({ data: [], nextCursor: null })
   await Bun.sleep(0)
   expect(store.threadsPhase).toBe('ready')
+})
+
+test('workspace switches restore the last conversation independently of history loading', async () => {
+  const restoreStorage = mockStorage()
+  try {
+    const other = { id: 'other', path: '/other' }
+    const otherThread = { ...thread, id: 'other-thread', cwd: other.path }
+    const pendingHistory = Promise.withResolvers<History>()
+    const read: typeof api.history = (id) => id === workspace.id
+      ? pendingHistory.promise
+      : Promise.resolve({ ...history(1, 0, null), thread: otherThread })
+    const workspaces = async () => ({ workspaces: [workspace, other], defaultId: workspace.id })
+    const { store, router } = await openInbox(read, '/workspaces/work', {
+      workspaces,
+      threads: async (id) => ({ data: [id === workspace.id ? thread : otherThread], nextCursor: null }),
+    })
+
+    await store.openConversation(thread.id)
+    expect(store.loading).toBe(true)
+    await store.switchWorkspace(other.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other')
+    await store.openConversation(otherThread.id)
+    await store.switchWorkspace(workspace.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads/thread')
+
+    const interrupted = store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
+    await interrupted
+    expect(store.activeWorkspaceId).toBe(workspace.id)
+
+    pendingHistory.resolve(history(1, 0, null))
+    await store.switchWorkspace(other.id)
+    expect(store.selectedId).toBe(otherThread.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/threads/other-thread')
+    store.stop()
+
+    const reopened = await openInbox(read, '/', { workspaces })
+    expect(reopened.router.currentRoute.value.fullPath).toBe('/workspaces/other/threads/other-thread')
+    await reopened.store.switchWorkspace(workspace.id)
+    expect(reopened.store.selectedId).toBe(thread.id)
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('restoring an archived conversation does not interrupt a newer workspace switch', async () => {
+  const restoreStorage = mockStorage(new Map([[storageKeys.workspaceThread(workspace.id), thread.id]]))
+  try {
+    const other = { id: 'other', path: '/other' }
+    const pendingHistory = Promise.withResolvers<History>()
+    const { store, router } = await openInbox(() => pendingHistory.promise, '/workspaces/other', {
+      workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
+    })
+    await store.switchWorkspace(workspace.id)
+    const switching = store.switchWorkspace(other.id)
+    pendingHistory.resolve({ ...history(1, 0, null), archived: true })
+    expect(await switching).toBeUndefined()
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other')
+
+    await store.switchWorkspace(workspace.id)
+    await Bun.sleep(0)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
+    expect(store.conversationPhase).toBe('ready')
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('an archive route correction does not interrupt opening a new conversation', async () => {
+  const pendingHistory = Promise.withResolvers<History>()
+  const { store, router } = await openInbox(() => pendingHistory.promise)
+  const creating = store.newConversation()
+  pendingHistory.resolve({ ...history(1, 0, null), archived: true })
+  expect(await creating).toBeUndefined()
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/new')
+  expect(store.selectedId).toBeNull()
+})
+
+test('an archive route correction does not interrupt browser history navigation', async () => {
+  const pendingHistory = Promise.withResolvers<History>()
+  const { router } = await openInbox(() => pendingHistory.promise, '/workspaces/work')
+  await router.push('/workspaces/work/threads/thread')
+  router.back()
+  pendingHistory.resolve({ ...history(1, 0, null), archived: true })
+  await Bun.sleep(0)
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+})
+
+test('unverified links preserve the last conversation and missing saved conversations return to the list', async () => {
+  const key = storageKeys.workspaceThread(workspace.id)
+  const stored = new Map([[key, thread.id]])
+  const restoreStorage = mockStorage(stored)
+  try {
+    const other = { id: 'other', path: '/other' }
+    const { store, router } = await openInbox(async (_workspace, id) => {
+      if (id === 'wrong') throw new AppError('wrongWorkspace')
+      throw new AppError('networkError')
+    }, '/workspaces/work/threads/wrong', {
+      workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
+    })
+    expect(store.conversationError).toMatchObject({ code: 'wrongWorkspace' })
+    expect(stored.get(key)).toBe(thread.id)
+
+    await store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
+    await Bun.sleep(0)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads/thread')
+    expect(store.conversationError).toMatchObject({ code: 'networkError' })
+    expect(stored.get(key)).toBe(thread.id)
+
+    api.history = async () => { throw new AppError('threadNotFound', 404) }
+    await store.refreshCurrent()
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+    expect(store.selectedId).toBeNull()
+    expect(stored.has(key)).toBe(false)
+
+    const linked = { ...thread, id: 'linked' }
+    const pendingHistory = Promise.withResolvers<History>()
+    api.history = () => pendingHistory.promise
+    await router.push('/workspaces/work/threads/linked')
+    expect(stored.has(key)).toBe(false)
+    pendingHistory.resolve({ ...history(1, 0, null), thread: linked })
+    await Bun.sleep(0)
+    expect(stored.get(key)).toBe(linked.id)
+  } finally {
+    restoreStorage()
+  }
 })
 
 test('a failed first history request can retry before sending is enabled', async () => {
@@ -571,22 +718,11 @@ test('sending applies remote downgrades and requires a local selection for full 
   let blockWrites = false
   const browser = new EventTarget()
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const restoreStorage = mockStorage(stored, () => blockWrites)
   Object.defineProperty(globalThis, 'window', { configurable: true, value: browser })
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        if (blockWrites) throw new Error('Quota exceeded')
-        stored.set(key, value)
-      },
-      removeItem: (key: string) => stored.delete(key),
-    },
-  })
   try {
     const { store } = await openInbox(async () => history(1, 0, null))
-    const key = 'code-inbox.approval-mode.' + workspace.id
+    const key = storageKeys.approvalMode(workspace.id)
     const requests: unknown[] = []
     api.send = async (_workspace, _text, _id, _files, options) => {
       requests.push(options)
@@ -631,8 +767,7 @@ test('sending applies remote downgrades and requires a local selection for full 
     inbox = undefined
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
     else Reflect.deleteProperty(globalThis, 'window')
-    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
-    else Reflect.deleteProperty(globalThis, 'localStorage')
+    restoreStorage()
   }
 })
 

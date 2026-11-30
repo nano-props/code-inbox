@@ -342,7 +342,13 @@ export function conversations(codex: Pick<Codex, 'request' | 'listeners' | 'repl
   })
 
   async function read(workspace: string, threadId: string) {
-    const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId })
+    const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId }).catch((error: unknown) => {
+      if (error instanceof CodexRequestError &&
+        (error.message.startsWith('thread not loaded: ') || error.message.startsWith('invalid thread id: '))) {
+        throw new AppError('threadNotFound', 404)
+      }
+      throw error
+    })
     if (thread.cwd !== workspace) throw new AppError('wrongWorkspace', 502)
     return threadSummary(thread, uploadDir)
   }

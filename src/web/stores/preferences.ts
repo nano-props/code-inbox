@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { onScopeDispose, ref, watch } from 'vue'
 import { browserLocale, i18n, isLocale } from '#/web/i18n/index.ts'
 import type { Locale } from '#/web/i18n/index.ts'
+import { preference, remember, storageKeys } from '#/web/storage.ts'
 
 export const palettes = [
   { id: 'macos', label: 'macOS' },
@@ -14,39 +15,15 @@ export const modes = [
   { id: 'dark', label: 'dark' },
 ] as const
 
-const appearanceKey = 'code-inbox.appearance'
-const paletteKey = 'code-inbox.palette'
-const sidebarKey = 'code-inbox.sidebar'
-const sidebarWidthKey = 'code-inbox.sidebar-width'
-const languageKey = 'code-inbox.language'
-
-export function preference(key: string, fallback: string | null = null) {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return fallback
-  }
-}
-
-export function remember(key: string, value: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, value)
-    return true
-  } catch {
-    return false
-  }
-}
-
 export const usePreferences = defineStore('preferences', () => {
   const systemDark = matchMedia('(prefers-color-scheme: dark)')
-  const mode = ref(modes.find((item) => item.id === preference(appearanceKey))?.id ?? 'auto')
-  const palette = ref(palettes.find((item) => item.id === preference(paletteKey))?.id ?? 'macos')
+  const mode = ref(modes.find((item) => item.id === preference(storageKeys.appearance))?.id ?? 'auto')
+  const palette = ref(palettes.find((item) => item.id === preference(storageKeys.palette))?.id ?? 'macos')
   const resolvedTheme = ref<'light' | 'dark'>('light')
-  const sidebarCollapsed = ref(preference(sidebarKey) === 'collapsed')
-  const savedSidebarWidth = Number(preference(sidebarWidthKey))
+  const sidebarCollapsed = ref(preference(storageKeys.sidebar) === 'collapsed')
+  const savedSidebarWidth = Number(preference(storageKeys.sidebarWidth))
   const sidebarWidth = ref(Number.isFinite(savedSidebarWidth) && savedSidebarWidth > 0 ? savedSidebarWidth : null)
-  const savedLanguage = preference(languageKey)
+  const savedLanguage = preference(storageKeys.language)
   const language = ref<Locale | 'auto'>(isLocale(savedLanguage) ? savedLanguage : 'auto')
 
   function applyLanguage() {
@@ -65,7 +42,7 @@ export const usePreferences = defineStore('preferences', () => {
   onScopeDispose(() => window.removeEventListener('languagechange', applyLanguage))
   watch(language, (value) => {
     applyLanguage()
-    remember(languageKey, value)
+    remember(storageKeys.language, value)
   })
 
   function applyTheme() {
@@ -90,11 +67,11 @@ export const usePreferences = defineStore('preferences', () => {
   onScopeDispose(() => systemDark.removeEventListener('change', applyTheme))
   watch([mode, palette], () => {
     applyTheme()
-    remember(appearanceKey, mode.value)
-    remember(paletteKey, palette.value)
+    remember(storageKeys.appearance, mode.value)
+    remember(storageKeys.palette, palette.value)
   })
-  watch(sidebarCollapsed, (collapsed) => remember(sidebarKey, collapsed ? 'collapsed' : 'expanded'))
-  watch(sidebarWidth, (width) => remember(sidebarWidthKey, width === null ? null : String(width)))
+  watch(sidebarCollapsed, (collapsed) => remember(storageKeys.sidebar, collapsed ? 'collapsed' : 'expanded'))
+  watch(sidebarWidth, (width) => remember(storageKeys.sidebarWidth, width === null ? null : String(width)))
 
   return { mode, palette, language, resolvedTheme, sidebarCollapsed, sidebarWidth, setMode, setPalette, setLanguage }
 })

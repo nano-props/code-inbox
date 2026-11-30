@@ -180,6 +180,7 @@ export const ja = {
   attachmentStorageFull: '添付ファイル用の容量が上限に達しました。管理者に整理または上限の引き上げを依頼してください。',
   invalidTitle: '120 文字以内のタイトルを入力してください',
   invalidApproval: '承認の選択が無効です',
+  threadNotFound: '会話が見つかりません',
   wrongWorkspace: 'この会話は現在のワークスペースにありません',
   replyRunning: 'この会話ではすでに応答を生成しています',
   threadChanging: 'この会話は更新中です',

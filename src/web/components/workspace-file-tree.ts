@@ -2,7 +2,7 @@ import { computed, onScopeDispose, reactive, ref, shallowReactive, watch } from 
 import type { WorkspaceFile, WorkspaceFileList } from '#/shared/workspace-files.ts'
 import { api } from '#/web/api.ts'
 import { asError } from '#/web/i18n/index.ts'
-import { preference, remember } from '#/web/stores/preferences.ts'
+import { preference, remember, storageKeys } from '#/web/storage.ts'
 
 interface FileTreePreference {
   expanded: string[]
@@ -26,7 +26,7 @@ function restorePreference(key: string): FileTreePreference {
 const emptyChildren: WorkspaceFile[] = []
 
 export function useWorkspaceFileTree(workspaceId: string) {
-  const key = 'code-inbox.files.' + workspaceId
+  const key = storageKeys.workspaceFiles(workspaceId)
   const saved = reactive(restorePreference(key))
   const expanded = computed(() => new Set(saved.expanded))
   const directories = shallowReactive(new Map<string, WorkspaceFileList>())

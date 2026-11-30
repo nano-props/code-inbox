@@ -24,6 +24,7 @@ export const appErrors = {
   attachmentStorageFull: 'Attachment storage is full. Ask the administrator to clear space or raise the limit.',
   invalidTitle: 'Enter a title of up to 120 characters',
   invalidApproval: 'Invalid approval decision',
+  threadNotFound: 'Conversation not found',
   wrongWorkspace: 'Conversation is outside this workspace',
   replyRunning: 'A reply is already running in this conversation',
   threadChanging: 'This conversation is already being updated',

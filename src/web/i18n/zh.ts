@@ -180,6 +180,7 @@ export const zh = {
   attachmentStorageFull: '附件存储空间已满。请联系管理员清理附件或提高配额。',
   invalidTitle: '请输入不超过 120 个字符的标题',
   invalidApproval: '无效的审批决定',
+  threadNotFound: '找不到会话',
   wrongWorkspace: '此会话不属于当前工作区',
   replyRunning: '此会话正在生成回复',
   threadChanging: '此会话正在更新',

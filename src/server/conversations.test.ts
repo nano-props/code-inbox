@@ -19,6 +19,7 @@ async function setup() {
   const listeners: Codex['listeners'] = new Set()
   const methods: string[] = []
   const requests: { method: string; params: object }[] = []
+  let readError: Error | undefined
   let turnError: Error | undefined
   let turnStarted: (() => void) | undefined
   let lateRejection: ((error: CodexRequestError) => void) | undefined
@@ -58,6 +59,7 @@ async function setup() {
         return { thread, model: 'model' in params ? params.model : undefined, sandbox } as T
       }
       if (method === 'thread/read' || method === 'thread/resume') {
+        if (method === 'thread/read' && readError) throw readError
         const id = 'threadId' in params ? params.threadId : thread.id
         return { thread: { ...thread, id, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
       }
@@ -82,6 +84,7 @@ async function setup() {
   }, storage)
   return {
     chat, methods, requests,
+    failRead: (error: Error) => { readError = error },
     failTurn: (error: Error | undefined) => { turnError = error },
     rejectLate: (error: CodexRequestError) => lateRejection?.(error),
     onTurnStart: (notify: () => void) => { turnStarted = notify },
@@ -93,6 +96,17 @@ async function setup() {
 
 afterEach(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true })
+})
+
+test('history distinguishes unavailable conversations from an App Server failure', async () => {
+  const { chat, failRead } = await setup()
+  for (const message of ['thread not loaded: thread', 'invalid thread id: invalid length']) {
+    failRead(new CodexRequestError(message))
+    await expect(chat.history(thread.cwd, thread.id)).rejects.toMatchObject({ code: 'threadNotFound', status: 404 })
+  }
+  const failure = new Error('Codex did not respond to thread/read')
+  failRead(failure)
+  await expect(chat.history(thread.cwd, thread.id)).rejects.toBe(failure)
 })
 
 test('conversation mutations notify only their workspace, including stored threads without a runtime', async () => {
