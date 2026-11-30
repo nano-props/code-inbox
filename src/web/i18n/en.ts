@@ -78,6 +78,8 @@ export const en = {
   loadEarlier: 'Load earlier messages',
   startConversation: 'Start a conversation',
   startConversationDescription: 'Send a message to start a conversation.',
+  showImage: 'Show image',
+  hideImage: 'Hide image',
   messages: 'Messages',
   you: 'You',
   assistant: 'Assistant',

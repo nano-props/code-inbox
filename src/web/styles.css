@@ -32,7 +32,8 @@ body {
 :is(button, summary, [role='button'], [role='menuitem'], [role='option']):is(:disabled, [aria-disabled='true'], [data-disabled]) {
   cursor: default;
 }
-button:disabled {
+button:disabled,
+.earlier[aria-disabled='true'] {
   opacity: 0.5;
 }
 :where(button, summary, [role='button'], [role='menuitem'], [role='option']) svg {
@@ -272,8 +273,7 @@ button:disabled {
     pointer-events: auto;
   }
 }
-.sidebar-scroll,
-.transcript {
+.sidebar-scroll {
   flex: 1;
 }
 .sidebar-scroll > .scroll-area-viewport {
@@ -370,7 +370,7 @@ button:disabled {
     color 100ms ease-out;
 }
 .icon-button:hover:enabled,
-.quiet-button:hover:enabled,
+.quiet-button:hover:enabled:not([aria-disabled='true']),
 .new-button:hover:enabled {
   background: var(--goblin-surface-hover);
   color: var(--goblin-text-primary);
@@ -401,6 +401,14 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+.transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent;
+}
 .transcript-content {
   display: flex;
   flex-direction: column;

@@ -77,6 +77,8 @@ export const ja = {
   loadEarlier: '以前のメッセージを読み込む',
   startConversation: '会話を始める',
   startConversationDescription: 'メッセージを送って会話を始めましょう。',
+  showImage: '画像を表示',
+  hideImage: '画像を非表示',
   messages: 'メッセージ',
   you: 'あなた',
   assistant: 'アシスタント',

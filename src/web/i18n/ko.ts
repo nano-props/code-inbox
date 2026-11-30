@@ -77,6 +77,8 @@ export const ko = {
   loadEarlier: '이전 메시지 불러오기',
   startConversation: '대화 시작',
   startConversationDescription: '메시지를 보내 대화를 시작하세요.',
+  showImage: '이미지 보기',
+  hideImage: '이미지 숨기기',
   messages: '메시지',
   you: '나',
   assistant: '어시스턴트',

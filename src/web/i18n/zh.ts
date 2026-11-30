@@ -77,6 +77,8 @@ export const zh = {
   loadEarlier: '加载更早的消息',
   startConversation: '开始会话',
   startConversationDescription: '发条消息，开始对话。',
+  showImage: '显示图片',
+  hideImage: '隐藏图片',
   messages: '消息',
   you: '你',
   assistant: '助手',

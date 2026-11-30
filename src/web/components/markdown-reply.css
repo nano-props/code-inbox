@@ -31,6 +31,11 @@
   font-family: inherit;
 }
 
+/* Offscreen height estimates move the conversation's scrollbar as replies enter view. */
+.markdown-reply > .markdown-renderer {
+  content-visibility: visible;
+}
+
 /* Space blocks inside the reply and let the bubble supply the outer padding. */
 .markdown-reply .markstream-vue :is(.paragraph-node, .list-node, .blockquote, .hr-node, .table-node, .markdown-code-scroll) {
   margin-block: 0 1rem;
@@ -81,10 +86,16 @@
   margin-block-end: 0;
 }
 
-.markdown-reply a {
+.markdown-reply :is(a, .markdown-image-button) {
   color: var(--goblin-accent-text);
   text-decoration: underline;
   text-underline-offset: 0.15em;
+}
+
+.markdown-reply .markdown-image {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
 .markdown-reply .markstream-vue code:not(pre code) {
