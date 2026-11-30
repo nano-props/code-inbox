@@ -143,20 +143,50 @@ test('workspace switches restore the last conversation independently of history 
   }
 })
 
-test('a remembered archived conversation opens in the archive', async () => {
-  const restoreStorage = mockStorage(new Map([[storageKeys.workspaceThread(workspace.id), thread.id]]))
+test('workspace switches restore the archive only after it is opened', async () => {
+  const threadKey = storageKeys.workspaceThread(workspace.id)
+  const archiveKey = storageKeys.workspaceArchive(workspace.id)
+  const stored = new Map([[threadKey, thread.id]])
+  const restoreStorage = mockStorage(stored)
   try {
     const other = { id: 'other', path: '/other' }
     const { store, router } = await openInbox(
       async () => ({ ...history(1, 0, null), archived: true }),
       '/workspaces/other',
-      { workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }) },
+      {
+        workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
+        threads: async (_workspace, _cursor, archived) => ({ data: archived ? [thread] : [], nextCursor: null }),
+      },
     )
 
     await store.switchWorkspace(workspace.id)
     await Bun.sleep(0)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+    expect(store.showArchived).toBe(false)
+    expect(store.selectedId).toBeNull()
+    expect(store.threads).toEqual([])
+    expect(stored.has(threadKey)).toBe(false)
+    expect(stored.has(archiveKey)).toBe(false)
+
+    await store.setArchiveView(true)
+    await store.switchWorkspace(other.id)
+    expect(store.showArchived).toBe(false)
+    await store.switchWorkspace(workspace.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive')
+    expect(store.selectedId).toBeNull()
+
+    await store.openConversation(thread.id)
+    expect(stored.get(archiveKey)).toBe(thread.id)
+    await store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
     expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
-    expect(store.conversationPhase).toBe('ready')
+    expect(store.selectedId).toBe(thread.id)
+
+    await store.setArchiveView(false)
+    await store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+    expect(stored.has(archiveKey)).toBe(false)
   } finally {
     restoreStorage()
   }
@@ -218,13 +248,13 @@ test('a failed first history request can retry before sending is enabled', async
   expect(store.conversationError).toBeNull()
 })
 
-test('an archived conversation can retry when its canonical route throws', async () => {
+test('a conversation outside the current list can retry when returning to the list throws', async () => {
   const read = Promise.withResolvers<History>()
   const { store, router } = await openInbox(() => read.promise)
-  const failure = new Error('archive route unavailable')
+  const failure = new Error('conversation list unavailable')
   router.onError(() => {})
   const removeGuard = router.beforeEach((to) => {
-    if (to.name === 'archivedThread') throw failure
+    if (to.name === 'workspace') throw failure
   })
   read.resolve({ ...history(1, 0, null), archived: true })
   await Bun.sleep(0)
@@ -234,8 +264,8 @@ test('an archived conversation can retry when its canonical route throws', async
 
   removeGuard()
   await store.refreshCurrent()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
-  expect(store.conversationPhase).toBe('ready')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
+  expect(store.conversationPhase).toBe('idle')
 })
 
 test('loading more conversations preserves the visible list and retries the same page after failure', async () => {

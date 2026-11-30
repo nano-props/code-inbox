@@ -15,15 +15,23 @@ import type { HistoryWindow } from '#/web/stores/history.ts'
 export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
 const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
 
-function rememberedWorkspaceView(workspaceId: string, list: InboxList = 'workspace'): InboxView {
-  const threadId = workspaceId && preference(storageKeys.workspaceThread(workspaceId))
-  return threadId ? { threadId, list } : list
+function rememberedWorkspaceView(workspaceId: string): InboxView {
+  if (!workspaceId) return 'workspace'
+  // An empty value remembers the archive list. A missing key means the ordinary list.
+  const archivedThread = preference(storageKeys.workspaceArchive(workspaceId))
+  if (archivedThread !== null) return archivedThread ? { threadId: archivedThread, list: 'archive' } : 'archive'
+  const threadId = preference(storageKeys.workspaceThread(workspaceId))
+  return threadId ? { threadId, list: 'workspace' } : 'workspace'
 }
 
-function forgetWorkspaceThread(workspaceId: string, threadId: string) {
-  const key = storageKeys.workspaceThread(workspaceId)
+function workspaceThreadKey(workspaceId: string, list: InboxList) {
+  return list === 'archive' ? storageKeys.workspaceArchive(workspaceId) : storageKeys.workspaceThread(workspaceId)
+}
+
+function forgetWorkspaceThread(workspaceId: string, threadId: string, list: InboxList) {
+  const key = workspaceThreadKey(workspaceId, list)
   if (preference(key) !== threadId) return false
-  remember(key, null)
+  remember(key, list === 'archive' ? '' : null)
   return true
 }
 
@@ -257,7 +265,7 @@ export const useInbox = defineStore('inbox', () => {
     cancelHistoryRead()
     selectedId.value = id
     selected.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
-    if (selected.value) remember(storageKeys.workspaceThread(activeWorkspaceId.value), selected.value.id)
+    if (selected.value) remember(workspaceThreadKey(activeWorkspaceId.value, listView.value), selected.value.id)
     live.value = seedLive ?? emptyLive
     resyncLive = false
     evictedLive = undefined
@@ -318,10 +326,13 @@ export const useInbox = defineStore('inbox', () => {
       if (route.name !== 'home') return goTo('', 'workspace', { replace: true })
       return
     }
-    const list = inboxList(route)
     if (route.name === 'home' || !workspace) {
-      return goTo(workspaceId, rememberedWorkspaceView(workspaceId, list), { replace: true })
+      return goTo(workspaceId, rememberedWorkspaceView(workspaceId), { replace: true })
     }
+    const list = inboxList(route)
+    const archiveKey = storageKeys.workspaceArchive(workspaceId)
+    if (list === 'workspace') remember(archiveKey, null)
+    else if (!thread || preference(archiveKey) === null) remember(archiveKey, '')
     const listChanged = list !== listView.value
     listView.value = list
     if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, thread)
@@ -418,6 +429,7 @@ export const useInbox = defineStore('inbox', () => {
       workspaceApprovalModes.delete(id)
       remember(storageKeys.approvalMode(id), null)
       remember(storageKeys.workspaceThread(id), null)
+      remember(storageKeys.workspaceArchive(id), null)
       remember(storageKeys.workspaceFiles(id), null)
     }
     for (const { id } of catalog.workspaces) {
@@ -452,7 +464,7 @@ export const useInbox = defineStore('inbox', () => {
     const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
       ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
     const nextId = next?.id ?? catalog.defaultId ?? ''
-    void goTo(nextId, rememberedWorkspaceView(nextId, listView.value), { replace: true })
+    void goTo(nextId, rememberedWorkspaceView(nextId), { replace: true })
   }
 
   async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
@@ -593,16 +605,16 @@ export const useInbox = defineStore('inbox', () => {
       const placement = threadPlacements.get(id)
       const action = placement && placement.revision > metadataAtStart ? placement.action : undefined
       if (action === 'delete') return
-      if (!selected.value) remember(storageKeys.workspaceThread(workspaceId), id)
       const archived = action ? action === 'archive' : result.archived
-      const list = archived ? 'archive' : 'workspace'
-      if (list !== listView.value) {
-        const failure = await goTo(workspaceId, { threadId: id, list }, {
+      if (archived !== showArchived.value) {
+        forgetWorkspaceThread(workspaceId, id, listView.value)
+        const failure = await goTo(workspaceId, listView.value, {
           replace: true, reportError: false,
         })
         if (!signal.aborted && failure) throw failure
         return
       }
+      if (!selected.value) remember(workspaceThreadKey(workspaceId, listView.value), id)
       const snapshot = evictedLive && !result.live.turn && result.live.revision < evictedLive.revision
         ? evictedLive : result.live
       evictedLive = undefined
@@ -617,7 +629,7 @@ export const useInbox = defineStore('inbox', () => {
     } catch (cause) {
       if (signal.aborted) return
       if (cause instanceof AppError && (cause.code === 'wrongWorkspace' || cause.code === 'threadNotFound')
-        && forgetWorkspaceThread(workspaceId, id)) {
+        && forgetWorkspaceThread(workspaceId, id, listView.value)) {
         const failure = await goTo(workspaceId, listView.value, { replace: true, reportError: false })
         if (signal.aborted || !failure) return
       }
@@ -721,7 +733,7 @@ export const useInbox = defineStore('inbox', () => {
 
     if ((threadPlacements.get(threadId)?.revision ?? 0) >= revision) return
     threadPlacements.set(threadId, mutation)
-    if (mutation.action === 'delete') clearDeletedConversation(activeWorkspaceId.value, threadId)
+    clearMovedConversation(activeWorkspaceId.value, threadId, mutation.action)
     const entersList = mutation.action === (showArchived.value ? 'archive' : 'unarchive')
     if (!entersList) {
       threads.value = threads.value.filter((thread) => thread.id !== threadId)
@@ -747,7 +759,7 @@ export const useInbox = defineStore('inbox', () => {
       applyThreadMutation(mutation)
       return
     }
-    if (action === 'delete') clearDeletedConversation(workspaceId, id)
+    clearMovedConversation(workspaceId, id, action)
     if (!sameWorkspace) return
     void refreshList()
     if (id !== selectedId.value) return
@@ -755,11 +767,13 @@ export const useInbox = defineStore('inbox', () => {
     else void refreshCurrent()
   }
 
-  function clearDeletedConversation(workspaceId: string, id: string) {
+  function clearMovedConversation(workspaceId: string, id: string, action: ThreadAction) {
+    if (action !== 'unarchive') forgetWorkspaceThread(workspaceId, id, 'workspace')
+    if (action !== 'archive') forgetWorkspaceThread(workspaceId, id, 'archive')
+    if (action !== 'delete') return
     const key = draftKey(workspaceId, id)
     drafts.delete(key)
     acceptedMessages.delete(key)
-    forgetWorkspaceThread(workspaceId, id)
   }
 
   async function act(action: () => Promise<unknown>) {

@@ -8,6 +8,7 @@ export const storageKeys = {
   language: 'code-inbox.language',
   workspace: 'code-inbox.workspace',
   workspaceThread: (id: string) => 'code-inbox.workspace-thread.' + id,
+  workspaceArchive: (id: string) => 'code-inbox.workspace-archive.' + id,
   approvalMode: (id: string) => approvalModePrefix + id,
   workspaceFiles: (id: string) => 'code-inbox.files.' + id,
 } as const
