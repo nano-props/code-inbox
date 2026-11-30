@@ -63,12 +63,12 @@ const ReplyImage = defineComponent({
 
 setCustomComponents(scope, {
   code_block: (props: PreCodeNodeProps) => (
-    <ScrollArea class="markdown-code-scroll" orientation="horizontal">
+    <ScrollArea class="markdown-code-scroll" orientation="horizontal" passVerticalWheel>
       <PreCodeNode node={props.node} loading={props.loading} />
     </ScrollArea>
   ),
   table: (props: InstanceType<typeof TableNode>['$props']) => (
-    <ScrollArea class="markdown-table-scroll" orientation="horizontal">
+    <ScrollArea class="markdown-table-scroll" orientation="horizontal" passVerticalWheel>
       <TableNode {...props} style={{ minWidth: `${props.node.header.cells.length * 6}rem` }} />
     </ScrollArea>
   ),

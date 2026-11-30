@@ -1,6 +1,6 @@
 import { injectScrollAreaRootContext, ScrollAreaCorner, ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from 'reka-ui'
 import { defineComponent } from 'vue'
-import type { ComponentPublicInstance, FunctionalComponent, PropType, VNodeChild } from 'vue'
+import type { ComponentPublicInstance, FunctionalComponent, PropType, VNode, VNodeChild } from 'vue'
 
 type ElementRef = (value: Element | ComponentPublicInstance | null) => void
 type RenderViewport = (refs: { viewport: ElementRef; content: ElementRef }) => VNodeChild
@@ -23,29 +23,60 @@ const RegisteredViewport = defineComponent({
   },
 })
 
-let draggingScrollbar = false
+interface ScrollbarDrag {
+  track: HTMLElement
+  target: HTMLElement
+  pointerId: number
+  restore: () => void
+}
+
+// Reka changes selection on the document body, so tracks share one active drag
+// to keep overlapping drags from restoring each other's styles.
+let activeDrag: ScrollbarDrag | undefined
+
+function dragFor(event: PointerEvent) {
+  if (activeDrag?.track === event.currentTarget && activeDrag.pointerId === event.pointerId) return activeDrag
+}
+
+function finishDrag(drag: ScrollbarDrag) {
+  if (activeDrag !== drag) return
+  activeDrag = undefined
+  drag.restore()
+}
+
+function cancelDrag(drag: ScrollbarDrag) {
+  // Reka resets the thumb and track in their pointerup handlers.
+  drag.target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: drag.pointerId }))
+  finishDrag(drag)
+}
+
+function passVerticalWheel(event: WheelEvent) {
+  // Skip Reka's horizontal wheel handler and let the browser scroll the ancestor.
+  if (Math.abs(event.deltaY) >= Math.abs(event.deltaX)) event.stopImmediatePropagation()
+}
 
 const ScrollbarTrack = defineComponent({
-  props: { orientation: { type: String as PropType<ScrollAxis>, required: true } },
+  props: {
+    orientation: { type: String as PropType<ScrollAxis>, required: true },
+    passVerticalWheel: Boolean,
+  },
   setup(props) {
     const area = injectScrollAreaRootContext()
-    let drag: { pointerId: number; target: HTMLElement; restore: () => void } | undefined
 
     function startDrag(event: PointerEvent) {
-      const target = event.target
-      // Reka changes a body-wide setting, so only one scrollbar can own it at a time.
-      if (event.button !== 0 || draggingScrollbar || !(target instanceof HTMLElement)) {
+      const { currentTarget: track, target } = event
+      if (activeDrag || !event.isTrusted || event.button !== 0 || !(track instanceof HTMLElement) || !(target instanceof HTMLElement)) {
         event.stopImmediatePropagation()
         return
       }
-      const body = document.body.style
+      const body = track.ownerDocument.body.style
       const userSelect = body.webkitUserSelect
       const viewport = area.viewport.value
       const scrollBehavior = viewport?.style.scrollBehavior ?? ''
-      draggingScrollbar = true
-      drag = {
-        pointerId: event.pointerId,
+      activeDrag = {
+        track,
         target,
+        pointerId: event.pointerId,
         restore() {
           body.webkitUserSelect = userSelect
           if (viewport) viewport.style.scrollBehavior = scrollBehavior
@@ -53,41 +84,48 @@ const ScrollbarTrack = defineComponent({
       }
     }
 
-    function filterDragEvent(event: PointerEvent) {
-      if (drag?.pointerId !== event.pointerId) event.stopImmediatePropagation()
+    function onDragMove(event: PointerEvent) {
+      const drag = dragFor(event)
+      if (drag && (event.pointerType !== 'mouse' || (event.buttons & 1) !== 0)) return
+      event.stopImmediatePropagation()
+      if (drag) cancelDrag(drag)
     }
 
-    function finishDrag(event?: PointerEvent) {
-      if (!drag || (event && drag.pointerId !== event.pointerId)) return
-      if (event && !event.isTrusted) event.stopPropagation()
-      drag.restore()
-      drag = undefined
-      draggingScrollbar = false
+    function onPointerUp(event: PointerEvent) {
+      const drag = dragFor(event)
+      if (!drag) return
+      if (!event.isTrusted) event.stopPropagation()
+      finishDrag(drag)
     }
 
-    function cancelDrag(event: PointerEvent) {
-      if (!drag || drag.pointerId !== event.pointerId) return
-      // Release at the original target so Reka clears both the thumb offset and track drag state.
-      drag.target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: event.pointerId }))
-      finishDrag()
+    function onDragCancel(event: PointerEvent) {
+      const drag = dragFor(event)
+      if (drag) cancelDrag(drag)
     }
 
-    const trackHandlers = {
-      onPointerdownCapture: startDrag,
-      onPointermoveCapture: filterDragEvent,
-      onPointerupCapture: filterDragEvent,
-      onPointerup: finishDrag,
-      onPointercancel: cancelDrag,
-      onLostpointercapture: cancelDrag,
-      onVnodeBeforeUnmount: () => finishDrag(),
+    return () => {
+      const trackHandlers = {
+        onPointerdownCapture: startDrag,
+        onPointermoveCapture: onDragMove,
+        onPointerupCapture: (event: PointerEvent) => {
+          if (!dragFor(event)) event.stopImmediatePropagation()
+        },
+        onPointerup: onPointerUp,
+        onPointercancel: onDragCancel,
+        onLostpointercapture: onDragCancel,
+        onVnodeBeforeUnmount: ({ el }: VNode) => {
+          if (activeDrag?.track === el) finishDrag(activeDrag)
+        },
+        onWheelCapturePassive: props.orientation === 'horizontal' && props.passVerticalWheel ? passVerticalWheel : undefined,
+      }
+      return (
+        <ScrollAreaScrollbar orientation={props.orientation} asChild>
+          <div class="scroll-area-track" {...trackHandlers}>
+            <ScrollAreaThumb class="scroll-area-thumb" />
+          </div>
+        </ScrollAreaScrollbar>
+      )
     }
-    return () => (
-      <ScrollAreaScrollbar orientation={props.orientation} asChild>
-        <div class="scroll-area-track" {...trackHandlers}>
-          <ScrollAreaThumb class="scroll-area-thumb" />
-        </div>
-      </ScrollAreaScrollbar>
-    )
   },
 })
 
@@ -95,12 +133,13 @@ interface ScrollAreaProps {
   class?: string
   contentClass?: string
   orientation?: ScrollAxis | 'both'
+  passVerticalWheel?: boolean
   viewportLabel?: string
   renderViewport?: RenderViewport
 }
 
 export const ScrollArea: FunctionalComponent<ScrollAreaProps> = (
-  { class: className, contentClass, orientation = 'vertical', viewportLabel, renderViewport },
+  { class: className, contentClass, orientation = 'vertical', passVerticalWheel, viewportLabel, renderViewport },
   { slots },
 ) => {
   const scrollbars = orientation === 'both' ? ['vertical', 'horizontal'] as const : [orientation]
@@ -112,7 +151,9 @@ export const ScrollArea: FunctionalComponent<ScrollAreaProps> = (
           <div class={contentClass}>{slots.default?.()}</div>
         </ScrollAreaViewport>
       )}
-      {scrollbars.map((axis) => <ScrollbarTrack key={axis} orientation={axis} />)}
+      {scrollbars.map((axis) => (
+        <ScrollbarTrack key={axis} orientation={axis} passVerticalWheel={passVerticalWheel} />
+      ))}
       {orientation === 'both' && <ScrollAreaCorner />}
     </ScrollAreaRoot>
   )
