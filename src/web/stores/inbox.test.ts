@@ -144,9 +144,11 @@ test('workspace switches restore the last conversation independently of history 
 })
 
 test('workspace switches restore the archive only after it is opened', async () => {
-  const threadKey = storageKeys.workspaceThread(workspace.id)
-  const archiveKey = storageKeys.workspaceArchive(workspace.id)
-  const stored = new Map([[threadKey, thread.id]])
+  const key = storageKeys.workspaceNavigation(workspace.id)
+  const stored = new Map([[key, JSON.stringify({
+    list: 'workspace', workspaceThreadId: thread.id, archiveThreadId: null,
+  })]])
+  const navigation = () => JSON.parse(stored.get(key) ?? 'null')
   const restoreStorage = mockStorage(stored)
   try {
     const other = { id: 'other', path: '/other' }
@@ -165,8 +167,7 @@ test('workspace switches restore the archive only after it is opened', async () 
     expect(store.showArchived).toBe(false)
     expect(store.selectedId).toBeNull()
     expect(store.threads).toEqual([])
-    expect(stored.has(threadKey)).toBe(false)
-    expect(stored.has(archiveKey)).toBe(false)
+    expect(navigation()).toEqual({ list: 'workspace', workspaceThreadId: null, archiveThreadId: null })
 
     await store.setArchiveView(true)
     await store.switchWorkspace(other.id)
@@ -176,7 +177,7 @@ test('workspace switches restore the archive only after it is opened', async () 
     expect(store.selectedId).toBeNull()
 
     await store.openConversation(thread.id)
-    expect(stored.get(archiveKey)).toBe(thread.id)
+    expect(navigation()).toMatchObject({ list: 'archive', archiveThreadId: thread.id })
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
     expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archive/threads/thread')
@@ -186,15 +187,18 @@ test('workspace switches restore the archive only after it is opened', async () 
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
     expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
-    expect(stored.has(archiveKey)).toBe(false)
+    expect(navigation()).toEqual({ list: 'workspace', workspaceThreadId: null, archiveThreadId: null })
   } finally {
     restoreStorage()
   }
 })
 
 test('unverified links preserve the last conversation and missing saved conversations return to the list', async () => {
-  const key = storageKeys.workspaceThread(workspace.id)
-  const stored = new Map([[key, thread.id]])
+  const key = storageKeys.workspaceNavigation(workspace.id)
+  const stored = new Map([[key, JSON.stringify({
+    list: 'workspace', workspaceThreadId: thread.id, archiveThreadId: null,
+  })]])
+  const savedThread = () => JSON.parse(stored.get(key) ?? 'null')?.workspaceThreadId
   const restoreStorage = mockStorage(stored)
   try {
     const other = { id: 'other', path: '/other' }
@@ -205,29 +209,29 @@ test('unverified links preserve the last conversation and missing saved conversa
       workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
     })
     expect(store.conversationError).toMatchObject({ code: 'wrongWorkspace' })
-    expect(stored.get(key)).toBe(thread.id)
+    expect(savedThread()).toBe(thread.id)
 
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
     await Bun.sleep(0)
     expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads/thread')
     expect(store.conversationError).toMatchObject({ code: 'networkError' })
-    expect(stored.get(key)).toBe(thread.id)
+    expect(savedThread()).toBe(thread.id)
 
     api.history = async () => { throw new AppError('threadNotFound', 404) }
     await store.refreshCurrent()
     expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
     expect(store.selectedId).toBeNull()
-    expect(stored.has(key)).toBe(false)
+    expect(savedThread()).toBeNull()
 
     const linked = { ...thread, id: 'linked' }
     const pendingHistory = Promise.withResolvers<History>()
     api.history = () => pendingHistory.promise
     await router.push('/workspaces/work/threads/linked')
-    expect(stored.has(key)).toBe(false)
+    expect(savedThread()).toBeNull()
     pendingHistory.resolve({ ...history(1, 0, null), thread: linked })
     await Bun.sleep(0)
-    expect(stored.get(key)).toBe(linked.id)
+    expect(savedThread()).toBe(linked.id)
   } finally {
     restoreStorage()
   }

@@ -16,6 +16,13 @@ Use the workspace row menu to close a workspace. Code Inbox remembers which work
 even when the list is empty. Closing a workspace leaves its directory and Codex conversations intact.
 The same menu can move a workspace to the top or bottom of the list. The server saves that order.
 
+## Files
+
+Choose **Files** from a workspace menu to browse that workspace and preview a file.
+Refreshing the browser restores an open file dialog and reloads the file being previewed.
+The browser remembers expanded folders, selection, scrolling, and the preview path per workspace.
+Closing the preview clears that path. Closing the dialog keeps it closed on refresh.
+
 ## Conversations
 
 You can send messages, stop replies, rename conversations, and respond to command and file change approval requests.

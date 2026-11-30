@@ -1,5 +1,5 @@
 import { asError, displayError, t } from '#/web/i18n/index.ts'
-import { defineComponent, nextTick, ref, shallowRef } from 'vue'
+import { defineComponent, nextTick, ref, shallowRef, watch } from 'vue'
 import { ArrowDownToLine, ArrowUpToLine, Folder, FolderTree, Info, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
@@ -13,6 +13,7 @@ import {
 } from 'reka-ui'
 import type { WorkspaceOrderEdge } from '#/shared/chat.ts'
 import { useInbox } from '#/web/stores/inbox.ts'
+import { readStorage, storageKeys, writeStorage } from '#/web/storage.ts'
 import { WorkspaceFilesDialog } from '#/web/components/WorkspaceFilesDialog.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
@@ -34,7 +35,30 @@ export const WorkspaceNavigation = defineComponent({
     const changing = ref(false)
     const rowError = ref<Error | null>(null)
     const detailsId = ref<string>()
-    const files = shallowRef<{ id: string; open: boolean }>()
+    const savedFilesWorkspace = readStorage(storageKeys.fileDialogWorkspace)
+    const files = shallowRef(savedFilesWorkspace ? { id: savedFilesWorkspace, open: true } : undefined)
+
+    function openFiles(id: string) {
+      files.value = { id, open: true }
+      writeStorage(storageKeys.fileDialogWorkspace, id)
+    }
+
+    function forgetFilesWorkspace(id: string) {
+      if (readStorage(storageKeys.fileDialogWorkspace) === id) writeStorage(storageKeys.fileDialogWorkspace, null)
+    }
+
+    function closeFiles(id: string) {
+      if (files.value?.id !== id || !files.value.open) return
+      files.value = { id, open: false }
+      forgetFilesWorkspace(id)
+    }
+
+    watch([() => inbox.catalogPhase, () => inbox.workspaces], ([phase, workspaces]) => {
+      const current = files.value
+      if (phase !== 'ready' || !current || workspaces.some((workspace) => workspace.id === current.id)) return
+      files.value = undefined
+      forgetFilesWorkspace(current.id)
+    }, { immediate: true })
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -218,7 +242,7 @@ export const WorkspaceNavigation = defineComponent({
                 <SidebarActionItem
                   icon={<FolderTree />}
                   label={t('workspaceFiles')}
-                  onSelect={() => (files.value = { id: workspace.id, open: true })}
+                  onSelect={() => openFiles(workspace.id)}
                 />
                 <SidebarActionItem
                   icon={<Info />}
@@ -250,7 +274,7 @@ export const WorkspaceNavigation = defineComponent({
                   workspace={workspace}
                   name={folderName(workspace.path)}
                   open={files.value.open}
-                  onClose={() => (files.value = { id: workspace.id, open: false })}
+                  onClose={() => closeFiles(workspace.id)}
                   onClosed={() => {
                     if (files.value?.id !== workspace.id || files.value.open) return
                     files.value = undefined

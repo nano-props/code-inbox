@@ -2,33 +2,34 @@ import { computed, onScopeDispose, reactive, ref, shallowReactive, watch } from 
 import type { WorkspaceFile, WorkspaceFileList } from '#/shared/workspace-files.ts'
 import { api } from '#/web/api.ts'
 import { asError } from '#/web/i18n/index.ts'
-import { preference, remember, storageKeys } from '#/web/storage.ts'
+import { readStoredObject, storageKeys, writeStorage } from '#/web/storage.ts'
 
-interface FileTreePreference {
-  expanded: string[]
-  selected: string
+interface FileTreeView {
+  expandedPaths: string[]
+  selectedPath: string | null
+  previewPath: string | null
   scrollTop: number
 }
 
-function restorePreference(key: string): FileTreePreference {
-  try {
-    const saved = JSON.parse(preference(key) ?? 'null')
-    return {
-      expanded: Array.isArray(saved?.expanded) ? saved.expanded.filter((value: unknown) => typeof value === 'string') : [],
-      selected: typeof saved?.selected === 'string' ? saved.selected : '',
-      scrollTop: Number.isFinite(saved?.scrollTop) ? Math.max(0, saved.scrollTop) : 0,
-    }
-  } catch {
-    return { expanded: [], selected: '', scrollTop: 0 }
+function restoreFileTreeView(key: string): FileTreeView {
+  const saved = readStoredObject(key)
+  const scrollTop = saved?.scrollTop
+  return {
+    expandedPaths: Array.isArray(saved?.expandedPaths)
+      ? [...new Set(saved.expandedPaths.filter((value: unknown): value is string => typeof value === 'string' && value !== ''))]
+      : [],
+    selectedPath: typeof saved?.selectedPath === 'string' ? saved.selectedPath || null : null,
+    previewPath: typeof saved?.previewPath === 'string' ? saved.previewPath || null : null,
+    scrollTop: typeof scrollTop === 'number' && Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0,
   }
 }
 
 const emptyChildren: WorkspaceFile[] = []
 
 export function useWorkspaceFileTree(workspaceId: string) {
-  const key = storageKeys.workspaceFiles(workspaceId)
-  const saved = reactive(restorePreference(key))
-  const expanded = computed(() => new Set(saved.expanded))
+  const key = storageKeys.workspaceFileTree(workspaceId)
+  const saved = reactive(restoreFileTreeView(key))
+  const expanded = computed(() => new Set(saved.expandedPaths))
   const directories = shallowReactive(new Map<string, WorkspaceFileList>())
   const readErrors = shallowReactive(new Map<string, Error>())
   const loading = reactive(new Set<string>())
@@ -55,7 +56,7 @@ export function useWorkspaceFileTree(workspaceId: string) {
     return { stale, truncated }
   })
 
-  watch(saved, () => remember(key, JSON.stringify(saved)))
+  watch(saved, () => writeStorage(key, JSON.stringify(saved)), { flush: 'sync' })
   onScopeDispose(() => lifetime.abort())
 
   function children(node: WorkspaceFile) {
@@ -72,16 +73,22 @@ export function useWorkspaceFileTree(workspaceId: string) {
       if (signal.aborted) return
       directories.set(path, result)
       readErrors.delete(path)
-      if (!result.truncated && (saved.expanded.length || saved.selected)) {
-        const directChildren = new Set(result.nodes.map((node) => node.path))
-        const valid = (candidate: string) => {
-          const prefix = path && path + '/'
-          if (prefix && !candidate.startsWith(prefix)) return true
+      if (!result.truncated && (saved.expandedPaths.length || saved.selectedPath || saved.previewPath)) {
+        const byPath = new Map(result.nodes.map((node) => [node.path, node]))
+        const prefix = path ? path + '/' : ''
+        const valid = (candidate: string, kind?: 'file' | 'directory') => {
+          if (!candidate.startsWith(prefix) || candidate === path) return true
           const child = prefix + candidate.slice(prefix.length).split('/')[0]
-          return !child || directChildren.has(child)
+          const node = byPath.get(child)
+          if (!node) return false
+          if (child !== candidate) return node.kind === 'directory'
+          return kind === 'file' ? node.kind !== 'directory' : !kind || node.kind === kind
         }
-        if (saved.expanded.some((candidate) => !valid(candidate))) saved.expanded = saved.expanded.filter(valid)
-        if (!valid(saved.selected)) saved.selected = ''
+        if (saved.expandedPaths.some((candidate) => !valid(candidate, 'directory'))) {
+          saved.expandedPaths = saved.expandedPaths.filter((candidate) => valid(candidate, 'directory'))
+        }
+        if (saved.selectedPath && !valid(saved.selectedPath)) saved.selectedPath = null
+        if (saved.previewPath && !valid(saved.previewPath, 'file')) saved.previewPath = null
       }
       return result
     }).catch((cause) => {
@@ -125,7 +132,7 @@ export function useWorkspaceFileTree(workspaceId: string) {
 
   function updateExpanded(paths: string[]) {
     const opening = paths.find((path) => !expanded.value.has(path))
-    saved.expanded = paths
+    saved.expandedPaths = paths
     if (opening) void readExpanded(opening)
   }
 

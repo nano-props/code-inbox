@@ -1,27 +1,30 @@
-export const approvalModePrefix = 'code-inbox.approval-mode.'
+const workspacePrefix = 'code-inbox.workspace.'
+const approvalModeSuffix = '.approval-mode'
 
 export const storageKeys = {
-  appearance: 'code-inbox.appearance',
-  palette: 'code-inbox.palette',
-  sidebar: 'code-inbox.sidebar',
-  sidebarWidth: 'code-inbox.sidebar-width',
-  language: 'code-inbox.language',
-  workspace: 'code-inbox.workspace',
-  workspaceThread: (id: string) => 'code-inbox.workspace-thread.' + id,
-  workspaceArchive: (id: string) => 'code-inbox.workspace-archive.' + id,
-  approvalMode: (id: string) => approvalModePrefix + id,
-  workspaceFiles: (id: string) => 'code-inbox.files.' + id,
+  preferences: 'code-inbox.preferences',
+  activeWorkspace: 'code-inbox.active-workspace',
+  fileDialogWorkspace: 'code-inbox.file-dialog-workspace',
+  workspaceNavigation: (id: string) => workspacePrefix + id + '.navigation',
+  workspaceFileTree: (id: string) => workspacePrefix + id + '.file-tree',
+  approvalMode: (id: string) => workspacePrefix + id + approvalModeSuffix,
 } as const
 
-export function preference(key: string, fallback: string | null = null) {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return fallback
+export function approvalModeWorkspaceId(key: string): string | undefined {
+  if (key.startsWith(workspacePrefix) && key.endsWith(approvalModeSuffix)) {
+    return key.slice(workspacePrefix.length, -approvalModeSuffix.length) || undefined
   }
 }
 
-export function remember(key: string, value: string | null) {
+export function readStorage(key: string, unavailable: string | null = null): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return unavailable
+  }
+}
+
+export function writeStorage(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
@@ -29,4 +32,19 @@ export function remember(key: string, value: string | null) {
   } catch {
     return false
   }
+}
+
+export function readStoredObject(key: string): Record<string, unknown> | undefined {
+  const raw = readStorage(key)
+  if (raw === null) return
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (isStoredObject(value)) return value
+  } catch {
+    // Ignore a malformed browser preference.
+  }
+}
+
+function isStoredObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { onScopeDispose, ref, watch } from 'vue'
 import { browserLocale, i18n, isLocale } from '#/web/i18n/index.ts'
 import type { Locale } from '#/web/i18n/index.ts'
-import { preference, remember, storageKeys } from '#/web/storage.ts'
+import { readStoredObject, storageKeys, writeStorage } from '#/web/storage.ts'
 
 export const palettes = [
   { id: 'macos', label: 'macOS' },
@@ -15,16 +15,39 @@ export const modes = [
   { id: 'dark', label: 'dark' },
 ] as const
 
+interface BrowserPreferences {
+  themeMode: (typeof modes)[number]['id']
+  palette: (typeof palettes)[number]['id']
+  language: Locale | 'auto'
+  sidebarCollapsed: boolean
+  sidebarWidth: number | null
+}
+
+function readPreferences(): BrowserPreferences {
+  const saved = readStoredObject(storageKeys.preferences)
+  const width = saved?.sidebarWidth
+  return {
+    themeMode: modes.find((item) => item.id === saved?.themeMode)?.id ?? 'auto',
+    palette: palettes.find((item) => item.id === saved?.palette)?.id ?? 'macos',
+    language: isLocale(saved?.language) ? saved.language : 'auto',
+    sidebarCollapsed: saved?.sidebarCollapsed === true,
+    sidebarWidth: typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : null,
+  }
+}
+
+function savePreferences(changes: Partial<BrowserPreferences>) {
+  writeStorage(storageKeys.preferences, JSON.stringify({ ...readPreferences(), ...changes }))
+}
+
 export const usePreferences = defineStore('preferences', () => {
   const systemDark = matchMedia('(prefers-color-scheme: dark)')
-  const mode = ref(modes.find((item) => item.id === preference(storageKeys.appearance))?.id ?? 'auto')
-  const palette = ref(palettes.find((item) => item.id === preference(storageKeys.palette))?.id ?? 'macos')
+  const saved = readPreferences()
+  const mode = ref(saved.themeMode)
+  const palette = ref(saved.palette)
+  const language = ref(saved.language)
   const resolvedTheme = ref<'light' | 'dark'>('light')
-  const sidebarCollapsed = ref(preference(storageKeys.sidebar) === 'collapsed')
-  const savedSidebarWidth = Number(preference(storageKeys.sidebarWidth))
-  const sidebarWidth = ref(Number.isFinite(savedSidebarWidth) && savedSidebarWidth > 0 ? savedSidebarWidth : null)
-  const savedLanguage = preference(storageKeys.language)
-  const language = ref<Locale | 'auto'>(isLocale(savedLanguage) ? savedLanguage : 'auto')
+  const sidebarCollapsed = ref(saved.sidebarCollapsed)
+  const sidebarWidth = ref(saved.sidebarWidth)
 
   function applyLanguage() {
     const preferred = navigator.languages.length ? navigator.languages : [navigator.language]
@@ -42,7 +65,7 @@ export const usePreferences = defineStore('preferences', () => {
   onScopeDispose(() => window.removeEventListener('languagechange', applyLanguage))
   watch(language, (value) => {
     applyLanguage()
-    remember(storageKeys.language, value)
+    savePreferences({ language: value })
   })
 
   function applyTheme() {
@@ -65,13 +88,15 @@ export const usePreferences = defineStore('preferences', () => {
   applyTheme()
   systemDark.addEventListener('change', applyTheme)
   onScopeDispose(() => systemDark.removeEventListener('change', applyTheme))
-  watch([mode, palette], () => {
+  watch([mode, palette], ([themeMode, nextPalette], [previousMode, previousPalette]) => {
     applyTheme()
-    remember(storageKeys.appearance, mode.value)
-    remember(storageKeys.palette, palette.value)
+    savePreferences({
+      ...(themeMode === previousMode ? {} : { themeMode }),
+      ...(nextPalette === previousPalette ? {} : { palette: nextPalette }),
+    })
   })
-  watch(sidebarCollapsed, (collapsed) => remember(storageKeys.sidebar, collapsed ? 'collapsed' : 'expanded'))
-  watch(sidebarWidth, (width) => remember(storageKeys.sidebarWidth, width === null ? null : String(width)))
+  watch(sidebarCollapsed, (value) => savePreferences({ sidebarCollapsed: value }))
+  watch(sidebarWidth, (value) => savePreferences({ sidebarWidth: value }))
 
   return { mode, palette, language, resolvedTheme, sidebarCollapsed, sidebarWidth, setMode, setPalette, setLanguage }
 })

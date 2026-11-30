@@ -8,32 +8,13 @@ import { api } from '#/web/api.ts'
 import { asError, t } from '#/web/i18n/index.ts'
 import { inboxList, inboxLocation, showsChat } from '#/web/inbox-routes.ts'
 import type { InboxList, InboxView } from '#/web/inbox-routes.ts'
-import { approvalModePrefix, preference, remember, storageKeys } from '#/web/storage.ts'
+import { approvalModeWorkspaceId, readStorage, storageKeys, writeStorage } from '#/web/storage.ts'
+import { forgetWorkspaceThread, storedWorkspaceView, storeWorkspaceList, storeWorkspaceThread } from '#/web/workspace-navigation-storage.ts'
 import { mergeLatest } from '#/web/stores/history.ts'
 import type { HistoryWindow } from '#/web/stores/history.ts'
 
 export const titleFor = (thread: Thread) => thread.name || thread.preview || t('newConversation')
 const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
-
-function rememberedWorkspaceView(workspaceId: string): InboxView {
-  if (!workspaceId) return 'workspace'
-  // An empty value remembers the archive list. A missing key means the ordinary list.
-  const archivedThread = preference(storageKeys.workspaceArchive(workspaceId))
-  if (archivedThread !== null) return archivedThread ? { threadId: archivedThread, list: 'archive' } : 'archive'
-  const threadId = preference(storageKeys.workspaceThread(workspaceId))
-  return threadId ? { threadId, list: 'workspace' } : 'workspace'
-}
-
-function workspaceThreadKey(workspaceId: string, list: InboxList) {
-  return list === 'archive' ? storageKeys.workspaceArchive(workspaceId) : storageKeys.workspaceThread(workspaceId)
-}
-
-function forgetWorkspaceThread(workspaceId: string, threadId: string, list: InboxList) {
-  const key = workspaceThreadKey(workspaceId, list)
-  if (preference(key) !== threadId) return false
-  remember(key, list === 'archive' ? '' : null)
-  return true
-}
 
 interface Draft {
   text: string
@@ -265,7 +246,7 @@ export const useInbox = defineStore('inbox', () => {
     cancelHistoryRead()
     selectedId.value = id
     selected.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
-    if (selected.value) remember(workspaceThreadKey(activeWorkspaceId.value, listView.value), selected.value.id)
+    if (selected.value) storeWorkspaceThread(activeWorkspaceId.value, listView.value, selected.value.id)
     live.value = seedLive ?? emptyLive
     resyncLive = false
     evictedLive = undefined
@@ -316,7 +297,7 @@ export const useInbox = defineStore('inbox', () => {
   function applyRoute(route: RouteLocationNormalizedLoaded, previousRoute?: RouteLocationNormalizedLoaded) {
     if (!currentCatalog) return
     const { defaultId } = currentCatalog
-    const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : preference(storageKeys.workspace)
+    const requested = typeof route.params.workspaceId === 'string' ? route.params.workspaceId : readStorage(storageKeys.activeWorkspace)
     const thread = typeof route.params.threadId === 'string' ? route.params.threadId : null
     const workspace = workspaces.value.find((entry) => entry.id === requested)
     const workspaceId = workspace?.id ?? defaultId
@@ -327,12 +308,10 @@ export const useInbox = defineStore('inbox', () => {
       return
     }
     if (route.name === 'home' || !workspace) {
-      return goTo(workspaceId, rememberedWorkspaceView(workspaceId), { replace: true })
+      return goTo(workspaceId, storedWorkspaceView(workspaceId), { replace: true })
     }
     const list = inboxList(route)
-    const archiveKey = storageKeys.workspaceArchive(workspaceId)
-    if (list === 'workspace') remember(archiveKey, null)
-    else if (!thread || preference(archiveKey) === null) remember(archiveKey, '')
+    storeWorkspaceList(workspaceId, list, thread)
     const listChanged = list !== listView.value
     listView.value = list
     if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, thread)
@@ -373,7 +352,7 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function syncApprovalMode(id: string) {
-    return applyStoredApprovalMode(id, preference(storageKeys.approvalMode(id), workspaceApprovalModes.get(id)?.saved))
+    return applyStoredApprovalMode(id, readStorage(storageKeys.approvalMode(id), workspaceApprovalModes.get(id)?.saved))
   }
 
   function syncApprovalStorage(event: StorageEvent) {
@@ -382,15 +361,14 @@ export const useInbox = defineStore('inbox', () => {
       for (const id of workspaceApprovalModes.keys()) applyStoredApprovalMode(id, null)
       return
     }
-    if (!event.key.startsWith(approvalModePrefix)) return
-    const id = event.key.slice(approvalModePrefix.length)
-    if (workspaceApprovalModes.has(id)) applyStoredApprovalMode(id, event.newValue)
+    const id = approvalModeWorkspaceId(event.key)
+    if (id && workspaceApprovalModes.has(id)) applyStoredApprovalMode(id, event.newValue)
   }
 
   function activateWorkspace(id: string, thread: string | null) {
     if (id) syncApprovalMode(id)
     activeWorkspaceId.value = id
-    remember(storageKeys.workspace, id || null)
+    writeStorage(storageKeys.activeWorkspace, id || null)
     ++streamGeneration
     resetThreadMutations()
     connect(id)
@@ -403,7 +381,7 @@ export const useInbox = defineStore('inbox', () => {
     // A duplicate navigation cancels an earlier workspace switch that has yet to commit.
     const route = router.currentRoute.value
     if (route.params.workspaceId === id) return router.push(route.fullPath)
-    return goTo(id, rememberedWorkspaceView(id))
+    return goTo(id, storedWorkspaceView(id))
   }
 
   async function addWorkspace(path: string) {
@@ -427,10 +405,9 @@ export const useInbox = defineStore('inbox', () => {
     for (const { id } of previousWorkspaces) {
       if (open.has(id)) continue
       workspaceApprovalModes.delete(id)
-      remember(storageKeys.approvalMode(id), null)
-      remember(storageKeys.workspaceThread(id), null)
-      remember(storageKeys.workspaceArchive(id), null)
-      remember(storageKeys.workspaceFiles(id), null)
+      writeStorage(storageKeys.approvalMode(id), null)
+      writeStorage(storageKeys.workspaceNavigation(id), null)
+      writeStorage(storageKeys.workspaceFileTree(id), null)
     }
     for (const { id } of catalog.workspaces) {
       if (!workspaceApprovalModes.has(id)) syncApprovalMode(id)
@@ -441,7 +418,7 @@ export const useInbox = defineStore('inbox', () => {
     const id = activeWorkspaceId.value
     if (!id || active.value || draftSending.value || loading.value) return
     const saved = mode === 'on-request' ? null : mode
-    const written = remember(storageKeys.approvalMode(id), saved)
+    const written = writeStorage(storageKeys.approvalMode(id), saved)
     const lastSaved = written ? saved : workspaceApprovalModes.get(id)?.saved ?? null
     workspaceApprovalModes.set(id, { mode, saved: lastSaved })
     if (!written) error.value = new AppError('approvalModeNotSaved')
@@ -464,7 +441,7 @@ export const useInbox = defineStore('inbox', () => {
     const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
       ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
     const nextId = next?.id ?? catalog.defaultId ?? ''
-    void goTo(nextId, rememberedWorkspaceView(nextId), { replace: true })
+    void goTo(nextId, storedWorkspaceView(nextId), { replace: true })
   }
 
   async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
@@ -614,7 +591,7 @@ export const useInbox = defineStore('inbox', () => {
         if (!signal.aborted && failure) throw failure
         return
       }
-      if (!selected.value) remember(workspaceThreadKey(workspaceId, listView.value), id)
+      if (!selected.value) storeWorkspaceThread(workspaceId, listView.value, id)
       const snapshot = evictedLive && !result.live.turn && result.live.revision < evictedLive.revision
         ? evictedLive : result.live
       evictedLive = undefined
