@@ -138,28 +138,30 @@ export const ChatComposer = defineComponent({
               <Paperclip size={18} aria-hidden="true" />
             </button>
             <ModelPicker />
-            <ApprovalModePicker />
-            {inbox.active ? (
-              <button
-                class="send-button stop"
-                type="button"
-                aria-label={t('stopReply')}
-                title={t('stopReply')}
-                onClick={() => void inbox.interrupt()}
-              >
-                <Square size={15} fill="currentColor" />
-              </button>
-            ) : (
-              <button
-                class="send-button"
-                type="submit"
-                aria-label={t('sendMessage')}
-                title={t('sendMessage')}
-                disabled={!inbox.canSend}
-              >
-                <ArrowUp size={20} />
-              </button>
-            )}
+            <div class="composer-actions">
+              <ApprovalModePicker />
+              {inbox.active ? (
+                <button
+                  class="send-button stop"
+                  type="button"
+                  aria-label={t('stopReply')}
+                  title={t('stopReply')}
+                  onClick={() => void inbox.interrupt()}
+                >
+                  <Square size={15} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  class="send-button"
+                  type="submit"
+                  aria-label={t('sendMessage')}
+                  title={t('sendMessage')}
+                  disabled={!inbox.canSend}
+                >
+                  <ArrowUp size={20} />
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>

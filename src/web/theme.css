@@ -1,3 +1,24 @@
+/* Typography shared by all palettes. */
+:root {
+  --font-family-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+  --font-family-mono:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-ui: 0.875rem;
+  --font-size-base: 1rem;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --line-height-body: 1.5;
+  --line-height-heading: 1.25;
+  --font-size-message: 0.9375rem;
+  --line-height-message: var(--line-height-body);
+  --font-size-code: var(--font-size-ui);
+  --line-height-code: var(--line-height-body);
+}
+
 /* Theme values used by Inbox, from Goblin’s macOS, Mono and GitHub palettes. */
 
 :root,

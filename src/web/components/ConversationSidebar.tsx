@@ -1,4 +1,4 @@
-import { i18n, t } from '#/web/i18n/index.ts'
+import { t } from '#/web/i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition, watch } from 'vue'
 import type { VNodeChild } from 'vue'
 import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
@@ -10,16 +10,6 @@ import { LoadStatus } from '#/web/components/LoadStatus.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { SidebarBrand } from '#/web/components/SidebarBrand.tsx'
 import { WorkspaceNavigation } from '#/web/components/WorkspaceNavigation.tsx'
-
-function formatDate(timestamp: number) {
-  const date = new Date(timestamp * 1000)
-  return new Intl.DateTimeFormat(
-    i18n.global.locale.value,
-    date.toDateString() === new Date().toDateString()
-      ? { hour: 'numeric', minute: '2-digit' }
-      : { month: 'short', day: 'numeric' },
-  ).format(date)
-}
 
 function focusedConversationId() {
   const focused = document.activeElement
@@ -177,7 +167,6 @@ export const ConversationSidebar = defineComponent({
                     <strong>{titleFor(thread)}</strong>
                     {thread.preview && thread.preview !== titleFor(thread) && <small>{thread.preview}</small>}
                   </span>
-                  <time datetime={new Date(thread.updatedAt * 1000).toISOString()}>{formatDate(thread.updatedAt)}</time>
                 </button>
                 <ConversationActions thread={thread} />
               </div>
