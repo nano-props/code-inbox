@@ -12,6 +12,7 @@ import {
 import { defineComponent } from 'vue'
 import type { ApprovalMode } from '#/shared/chat.ts'
 import { t } from '#/web/i18n/index.ts'
+import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { useInbox } from '#/web/stores/inbox.ts'
 
 const modes = {
@@ -50,22 +51,24 @@ export const ApprovalModePicker = defineComponent({
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
             <DropdownMenuContent class="composer-option-menu composer-approval-menu" side="top" sideOffset={8}>
-              <DropdownMenuLabel class="composer-option-menu-label">{t('workspaceApprovalMode')}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                aria-label={t('workspaceApprovalMode')}
-                modelValue={mode}
-                onUpdate:modelValue={(value) => {
-                  if (isApprovalMode(value)) inbox.setApprovalMode(value)
-                }}
-              >
-                {Object.entries(modes).map(([value, { label, description }]) => (
-                  <DropdownMenuRadioItem class="select-item approval-mode-item" value={value} key={value} data-mode={value}>
-                    <DropdownMenuItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenuItemIndicator>
-                    <span>{t(label)}</span>
-                    <span class="approval-mode-description">{t(description)}</span>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
+              <ScrollArea class="menu-scroll">
+                <DropdownMenuLabel class="composer-option-menu-label">{t('workspaceApprovalMode')}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  aria-label={t('workspaceApprovalMode')}
+                  modelValue={mode}
+                  onUpdate:modelValue={(value) => {
+                    if (isApprovalMode(value)) inbox.setApprovalMode(value)
+                  }}
+                >
+                  {Object.entries(modes).map(([value, { label, description }]) => (
+                    <DropdownMenuRadioItem class="select-item approval-mode-item" value={value} key={value} data-mode={value}>
+                      <DropdownMenuItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenuItemIndicator>
+                      <span>{t(label)}</span>
+                      <span class="approval-mode-description">{t(description)}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </ScrollArea>
             </DropdownMenuContent>
           </DropdownMenuPortal>
         </DropdownMenuRoot>

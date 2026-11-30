@@ -408,13 +408,11 @@ button:disabled,
   font-size: var(--font-size-ui);
 }
 
-.transcript {
+.transcript-scroll {
   flex: 1;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent;
+}
+.transcript {
+  overflow: hidden auto;
 }
 .transcript-content {
   display: flex;
@@ -820,8 +818,6 @@ button:disabled,
 }
 .composer-approval-menu {
   width: min(16.5rem, var(--reka-dropdown-menu-content-available-width));
-  max-height: var(--reka-dropdown-menu-content-available-height);
-  overflow-y: auto;
 }
 .approval-mode-description {
   display: block;
@@ -967,12 +963,15 @@ button:disabled,
 .approval-disclosure[open] > summary svg {
   transform: rotate(90deg);
 }
-.approval-disclosure-body {
+.approval-disclosure-scroll {
   max-height: min(32dvh, 12rem);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 0.4rem 0.6rem;
   border-top: 1px solid var(--line);
+}
+.approval-disclosure-scroll > .scroll-area-viewport {
+  overscroll-behavior: contain;
+}
+.approval-disclosure-body {
+  padding: 0.4rem 0.6rem;
   overflow-wrap: anywhere;
 }
 .approval-details {

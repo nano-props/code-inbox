@@ -51,19 +51,18 @@
   background: var(--goblin-surface-raised);
 }
 
-.workspace-file-tree,
-.workspace-file-text {
+.workspace-file-scroll {
   flex: 1;
-  min-height: 0;
-  overflow: auto;
+}
+
+.workspace-file-scroll > .scroll-area-viewport {
   overscroll-behavior: contain;
-  scrollbar-color: var(--goblin-border-strong) transparent;
-  scrollbar-width: thin;
 }
 
 .workspace-file-tree {
-  overflow-x: hidden;
+  overflow: hidden auto;
   padding-block: 0.3rem;
+  padding-inline-end: var(--scrollbar-size);
 }
 
 .workspace-file-row {

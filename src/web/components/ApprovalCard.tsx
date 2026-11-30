@@ -21,7 +21,7 @@ export const ApprovalCard = defineComponent({
                 <ChevronRight size={15} aria-hidden="true" />
                 {t('approvalCommandDetails')}
               </summary>
-              <div class="approval-disclosure-body" role="region" aria-label={t('approvalCommandDetails')} tabindex={0}>
+              <ScrollArea class="approval-disclosure-scroll" contentClass="approval-disclosure-body" viewportLabel={t('approvalCommandDetails')}>
                 {approval.reason && <p>{approval.reason}</p>}
                 <dl class="approval-details">
                   <dt>{t('approvalWorkingDirectory')}</dt>
@@ -29,7 +29,7 @@ export const ApprovalCard = defineComponent({
                   <dt>{t('approvalCommand')}</dt>
                   <dd>{approval.command ? <pre><code>{approval.command}</code></pre> : t('approvalDetailsUnavailable')}</dd>
                 </dl>
-              </div>
+              </ScrollArea>
             </details>
           ) : (
             <>
@@ -40,9 +40,9 @@ export const ApprovalCard = defineComponent({
                     <ChevronRight size={15} aria-hidden="true" />
                     {t('approvalWritableRoot')}
                   </summary>
-                  <div class="approval-disclosure-body" role="region" aria-label={t('approvalWritableRoot')} tabindex={0}>
+                  <ScrollArea class="approval-disclosure-scroll" contentClass="approval-disclosure-body" viewportLabel={t('approvalWritableRoot')}>
                     <code>{approval.grantRoot}</code>
-                  </div>
+                  </ScrollArea>
                 </details>
               )}
               {approval.changes?.length ? (

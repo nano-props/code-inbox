@@ -263,23 +263,28 @@ export const WorkspaceFilesDialog = defineComponent({
                 <section class="workspace-files-browser" aria-label={t('workspaceFileTree')} aria-busy={busy || undefined}>
                   {tree.status.value.stale && <p class="workspace-files-status" role="status">{t('workspaceFilesStale')}</p>}
                   {listing?.nodes.length ? (
-                    <TreeRoot
-                      asChild
-                      items={listing.nodes}
-                      getKey={nodeKey}
-                      getChildren={tree.children}
-                      modelValue={{ path: tree.saved.selected }}
-                      expanded={tree.saved.expanded}
-                      onUpdate:modelValue={(value) => { tree.saved.selected = value?.path ?? '' }}
-                      onUpdate:expanded={tree.updateExpanded}
-                      aria-label={t('workspaceFileTree')}
-                    >
-                      <div ref={viewport} class="workspace-file-tree" onScroll={(event) => {
-                        if (!restoringScroll.value) tree.saved.scrollTop = (event.currentTarget as HTMLElement).scrollTop
-                      }}>
-                        <TreeVirtualizer estimateSize={30} textContent={(item) => item.name}>{fileRow}</TreeVirtualizer>
-                      </div>
-                    </TreeRoot>
+                    <ScrollArea class="workspace-file-scroll" renderViewport={({ viewport: registerViewport, content }) => (
+                      <TreeRoot
+                        asChild
+                        items={listing.nodes}
+                        getKey={nodeKey}
+                        getChildren={tree.children}
+                        modelValue={{ path: tree.saved.selected }}
+                        expanded={tree.saved.expanded}
+                        onUpdate:modelValue={(value) => { tree.saved.selected = value?.path ?? '' }}
+                        onUpdate:expanded={tree.updateExpanded}
+                        aria-label={t('workspaceFileTree')}
+                      >
+                        <div class="scroll-area-viewport workspace-file-tree" ref={(value) => {
+                          viewport.value = value instanceof HTMLDivElement ? value : undefined
+                          registerViewport(value)
+                        }} onScroll={(event) => {
+                          if (!restoringScroll.value) tree.saved.scrollTop = (event.currentTarget as HTMLElement).scrollTop
+                        }}>
+                          <TreeVirtualizer ref={content} estimateSize={30} textContent={(item) => item.name}>{fileRow}</TreeVirtualizer>
+                        </div>
+                      </TreeRoot>
+                    )} />
                   ) : <div class="workspace-files-empty" role={failure && !listing ? 'alert' : 'status'}>
                     {busy && !listing ? <LoaderCircle size={18} class="file-spin" /> : <FolderTree size={18} />}
                     <span>{failure && !listing ? displayError(failure) : t(listing ? 'workspaceFilesEmpty' : 'workspaceFilesLoading')}</span>
@@ -298,7 +303,11 @@ export const WorkspaceFilesDialog = defineComponent({
                     {previewError.value ? <p class="workspace-files-empty" role="alert">{displayError(previewError.value)}</p>
                       : preview.value ? <>
                         {preview.value.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilePreviewTruncated')}</p>}
-                        {preview.value.text ? <pre class="workspace-file-text" tabindex={0}>{preview.value.text}</pre>
+                        {preview.value.text ? (
+                          <ScrollArea class="workspace-file-scroll" orientation="both">
+                            <pre class="workspace-file-text">{preview.value.text}</pre>
+                          </ScrollArea>
+                        )
                           : <p class="workspace-files-empty">{t('workspaceFileEmpty')}</p>}
                       </> : <p class="workspace-files-empty" role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>}
                   </section>
