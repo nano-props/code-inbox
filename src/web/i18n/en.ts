@@ -158,6 +158,7 @@ export const en = {
   dismissError: 'Dismiss error',
   messageText: 'Message text',
   attachFiles: 'Attach files',
+  dropAttachments: 'Drop to attach files',
   attachments: 'Attachments',
   removeAttachment: 'Remove {name}',
   messagePlaceholder: 'Type a message…',

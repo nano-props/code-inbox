@@ -1,5 +1,5 @@
 import { displayError, t } from '#/web/i18n/index.ts'
-import { defineComponent, nextTick, ref, watch } from 'vue'
+import { computed, defineComponent, nextTick, onUpdated, ref, shallowRef, watch } from 'vue'
 import { ArrowUp, CircleAlert, Paperclip, Square, X } from '@lucide/vue'
 import { attachmentName } from '#/shared/attachments.ts'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
@@ -15,6 +15,20 @@ export const ChatComposer = defineComponent({
     const composer = ref<HTMLTextAreaElement>()
     const composerContent = ref<HTMLElement>()
     const picker = ref<HTMLInputElement>()
+    const fileDragTarget = shallowRef<Node>()
+    const isFileDragOver = computed(() => Boolean(fileDragTarget.value) && !inbox.draftSending)
+
+    function previewFileDrag(event: DragEvent) {
+      if (!event.dataTransfer?.types.includes('Files')) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = inbox.draftSending ? 'none' : 'copy'
+      if (event.target instanceof Node) fileDragTarget.value = event.target
+    }
+
+    onUpdated(() => {
+      // A removed attachment or control can lose its dragleave event.
+      if (fileDragTarget.value?.isConnected === false) fileDragTarget.value = undefined
+    })
 
     watch([composer, composerContent], ([element, content], _, onCleanup) => {
       if (!element || !content) return
@@ -37,6 +51,7 @@ export const ChatComposer = defineComponent({
     })
 
     watch([() => inbox.navigation, () => inbox.activeWorkspaceId], async ([, workspaceId], [, previousWorkspaceId]) => {
+      fileDragTarget.value = undefined
       if (inbox.selectedThreadId || workspaceId !== previousWorkspaceId) return
       await nextTick()
       composer.value?.focus()
@@ -63,12 +78,13 @@ export const ChatComposer = defineComponent({
         <form
           class="composer"
           v-show={Boolean(inbox.activeWorkspaceId) && !inbox.showArchived}
-          onDragover={(event) => {
-            if (!event.dataTransfer?.types.includes('Files')) return
-            event.preventDefault()
-            event.dataTransfer.dropEffect = inbox.draftSending ? 'none' : 'copy'
+          onDragenter={previewFileDrag}
+          onDragover={previewFileDrag}
+          onDragleave={(event) => {
+            if (event.target === fileDragTarget.value) fileDragTarget.value = undefined
           }}
           onDrop={(event) => {
+            fileDragTarget.value = undefined
             if (!event.dataTransfer?.files.length) return
             event.preventDefault()
             inbox.attachFiles(Array.from(event.dataTransfer.files))
@@ -78,6 +94,9 @@ export const ChatComposer = defineComponent({
             void inbox.sendMessage()
           }}
         >
+          {isFileDragOver.value && (
+            <div class="composer-drop-hint">{t('dropAttachments')}</div>
+          )}
           <input
             ref={picker}
             type="file"

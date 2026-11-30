@@ -164,6 +164,7 @@ export const zh = {
   dismissError: '关闭错误提示',
   messageText: '消息内容',
   attachFiles: '添加附件',
+  dropAttachments: '松开以添加附件',
   attachments: '附件',
   removeAttachment: '移除 {name}',
   messagePlaceholder: '输入消息…',

@@ -221,7 +221,7 @@ button:disabled,
   transform: translateY(-0.2rem);
 }
 .search:focus-within,
-.composer:focus-within {
+.composer:focus-within:not(:has(> .composer-drop-hint)) {
   border-color: var(--goblin-focus-ring);
 }
 .search input:focus-visible,
@@ -578,6 +578,7 @@ button:disabled,
   padding: 0.5rem 0 max(0.9rem, env(safe-area-inset-bottom));
 }
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -586,6 +587,23 @@ button:disabled,
   border-radius: var(--radius);
   background: var(--goblin-surface-overlay);
   box-shadow: var(--goblin-shadow-md);
+}
+.composer-drop-hint {
+  position: absolute;
+  inset: 0.25rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  border: 2px dashed var(--goblin-action-primary);
+  border-radius: calc(var(--radius) - 0.25rem);
+  background: color-mix(in srgb, var(--goblin-surface-overlay) 90%, transparent);
+  color: var(--goblin-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  text-align: center;
+  pointer-events: none;
 }
 .composer-toolbar {
   display: flex;

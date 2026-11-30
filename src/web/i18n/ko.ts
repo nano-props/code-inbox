@@ -164,6 +164,7 @@ export const ko = {
   dismissError: '오류 닫기',
   messageText: '메시지 내용',
   attachFiles: '파일 첨부',
+  dropAttachments: '파일을 놓아 첨부하세요',
   attachments: '첨부 파일',
   removeAttachment: '{name} 제거',
   messagePlaceholder: '메시지 입력…',

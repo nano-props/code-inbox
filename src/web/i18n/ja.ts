@@ -164,6 +164,7 @@ export const ja = {
   dismissError: 'エラーを閉じる',
   messageText: 'メッセージ本文',
   attachFiles: 'ファイルを添付',
+  dropAttachments: 'ドロップしてファイルを添付',
   attachments: '添付ファイル',
   removeAttachment: '{name} を取り除く',
   messagePlaceholder: 'メッセージを入力…',
