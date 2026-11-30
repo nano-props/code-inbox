@@ -1,5 +1,5 @@
 import { i18n, t } from '#/web/i18n/index.ts'
-import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition } from 'vue'
+import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition, watch } from 'vue'
 import type { VNodeChild } from 'vue'
 import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
 import { titleFor, useInbox } from '#/web/stores/inbox.ts'
@@ -21,6 +21,14 @@ function formatDate(timestamp: number) {
   ).format(date)
 }
 
+function focusedConversationId() {
+  const focused = document.activeElement
+  // Reka renders menus in a portal and associates them with their triggers.
+  const triggerId = focused?.closest('.sidebar-action-menu')?.getAttribute('aria-labelledby')
+  const owner = triggerId ? document.getElementById(triggerId) : focused
+  return owner?.closest<HTMLElement>('[data-conversation-id]')?.dataset.conversationId
+}
+
 export const ConversationSidebar = defineComponent({
   props: { compact: Boolean, starting: Boolean },
   setup(props, { slots }) {
@@ -30,10 +38,29 @@ export const ConversationSidebar = defineComponent({
     const searchOpen = ref(false)
     const searchInput = ref<HTMLInputElement>()
     const searchButton = ref<HTMLButtonElement>()
+    const list = ref<HTMLElement>()
     const visibleThreads = computed(() => {
       const query = filter.value.trim().toLowerCase()
       return inbox.threads.filter((thread) => `${titleFor(thread)} ${thread.preview}`.toLowerCase().includes(query))
     })
+
+    watch(visibleThreads, async (threads, previous) => {
+      const focusedId = focusedConversationId()
+      if (focusedId === undefined || threads.some((thread) => thread.id === focusedId)) return
+      const index = previous.findIndex((thread) => thread.id === focusedId)
+      if (index < 0) return
+
+      const remaining = new Set(threads.map((thread) => thread.id))
+      const neighbor = previous.find((thread, position) => position > index && remaining.has(thread.id))
+        ?? previous.findLast((thread, position) => position < index && remaining.has(thread.id))
+      const nextIndex = neighbor ? threads.findIndex((thread) => thread.id === neighbor.id) : 0
+
+      await nextTick()
+      if (document.activeElement !== document.body) return
+      const target = list.value?.querySelectorAll<HTMLButtonElement>('.thread')[nextIndex] ?? searchButton.value
+      target?.focus()
+    })
+
     async function openSearch() {
       if (props.compact) await inbox.showConversationList()
       else preferences.sidebarCollapsed = false
@@ -124,7 +151,7 @@ export const ConversationSidebar = defineComponent({
                     if (event.key === 'Escape' && !event.isComposing) closeSearch()
                     if (event.key === 'ArrowDown') {
                       event.preventDefault()
-                      document.querySelector<HTMLButtonElement>('.thread-list .thread')?.focus()
+                      list.value?.querySelector<HTMLButtonElement>('.thread')?.focus()
                     }
                   }}
                 />
@@ -132,11 +159,12 @@ export const ConversationSidebar = defineComponent({
             </Transition>
           </div>
           <nav
+            ref={list}
             class="thread-list"
             aria-label={t(inbox.showArchived ? 'archivedConversations' : 'recentConversations')}
           >
             {visibleThreads.value.map((thread) => (
-              <div class="conversation-entry" key={thread.id}>
+              <div class="sidebar-row" key={thread.id} data-conversation-id={thread.id}>
                 <button
                   class={['thread', inbox.selectedId === thread.id && 'is-selected']}
                   aria-current={inbox.selectedId === thread.id ? 'page' : undefined}

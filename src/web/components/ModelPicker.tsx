@@ -112,13 +112,13 @@ export const ModelPicker = defineComponent({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
-          <DropdownMenuContent class="sidebar-action-menu composer-option-menu" align="start" side="top" sideOffset={8}>
+          <DropdownMenuContent class="composer-option-menu" align="start" side="top" sideOffset={8}>
             <ScrollArea class="menu-scroll">
-              {loading.value && <DropdownMenuItem class="sidebar-action-item" disabled>{t('loadingModels')}</DropdownMenuItem>}
+              {loading.value && <DropdownMenuItem class="composer-option-item" disabled>{t('loadingModels')}</DropdownMenuItem>}
               {failed.value && (
                 <>
-                  <DropdownMenuItem class="sidebar-action-item" disabled>{t('modelListUnavailable')}</DropdownMenuItem>
-                  <DropdownMenuItem class="sidebar-action-item" onSelect={(event) => { event.preventDefault(); retry.value++ }}>
+                  <DropdownMenuItem class="composer-option-item" disabled>{t('modelListUnavailable')}</DropdownMenuItem>
+                  <DropdownMenuItem class="composer-option-item" onSelect={(event) => { event.preventDefault(); retry.value++ }}>
                     {t('retry')}
                   </DropdownMenuItem>
                 </>
@@ -140,7 +140,7 @@ export const ModelPicker = defineComponent({
                       </DropdownMenuRadioItem>
                     ))}
                     {!catalog.value.models.length && (
-                      <DropdownMenuItem class="sidebar-action-item" disabled>{t('noModels')}</DropdownMenuItem>
+                      <DropdownMenuItem class="composer-option-item" disabled>{t('noModels')}</DropdownMenuItem>
                     )}
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator class="composer-model-menu-divider" />
@@ -153,7 +153,7 @@ export const ModelPicker = defineComponent({
                       </DropdownMenuRadioItem>
                     ))}
                     {!plannedOption.value?.reasoningEfforts.length && (
-                      <DropdownMenuItem class="sidebar-action-item" disabled>{t('noReasoningEfforts')}</DropdownMenuItem>
+                      <DropdownMenuItem class="composer-option-item" disabled>{t('noReasoningEfforts')}</DropdownMenuItem>
                     )}
                   </DropdownMenuRadioGroup>
                 </>

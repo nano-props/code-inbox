@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref } from 'vue'
-import { ArrowDownToLine, ArrowUpToLine, Folder, Info, MoreHorizontal, Plus, X } from '@lucide/vue'
+import { ArrowDownToLine, ArrowUpToLine, Folder, Info, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -10,15 +10,11 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuPortal,
-  DropdownMenuRoot,
-  DropdownMenuTrigger,
 } from 'reka-ui'
 import type { WorkspaceOrderEdge } from '#/shared/chat.ts'
 import { useInbox } from '#/web/stores/inbox.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
+import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
 
 function folderName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path
@@ -107,6 +103,7 @@ export const WorkspaceNavigation = defineComponent({
     async function close(id: string, index: number) {
       if (!await changeWorkspace(() => inbox.closeWorkspace(id))) return
       await nextTick()
+      if (document.activeElement !== document.body) return
       const rows = list.value?.querySelectorAll<HTMLButtonElement>('.workspace-row')
       const next = rows?.[index] ?? rows?.[index - 1] ?? addButton.value
       next?.focus()
@@ -115,12 +112,12 @@ export const WorkspaceNavigation = defineComponent({
     async function move(id: string, edge: WorkspaceOrderEdge) {
       if (!await changeWorkspace(() => inbox.moveWorkspace(id, edge))) return
       await nextTick()
-      workspaceMenu(id)?.focus()
+      if (document.activeElement === document.body) workspaceMenu(id)?.focus()
     }
 
     function workspaceMenu(id: string) {
       const index = inbox.workspaces.findIndex((workspace) => workspace.id === id)
-      return list.value?.querySelectorAll<HTMLButtonElement>('.workspace-menu-trigger')[index]
+      return list.value?.querySelectorAll<HTMLButtonElement>('.sidebar-action-trigger')[index]
     }
 
     return () => (
@@ -196,7 +193,7 @@ export const WorkspaceNavigation = defineComponent({
         </div>
         <ul class="workspace-list" ref={list}>
           {inbox.workspaces.map((workspace, index) => (
-            <li class="workspace-entry" key={workspace.id}>
+            <li class="sidebar-row" key={workspace.id}>
               <button
                 class={['workspace-row', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
                 type="button"
@@ -209,47 +206,38 @@ export const WorkspaceNavigation = defineComponent({
                 <Folder size={15} aria-hidden="true" />
                 <span>{folderName(workspace.path)}</span>
               </button>
-              <DropdownMenuRoot>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    class="icon-button workspace-menu-trigger"
-                    type="button"
-                    aria-label={t('workspaceActions', { name: folderName(workspace.path) })}
-                    disabled={saving.value}
-                  >
-                    <MoreHorizontal size={16} aria-hidden="true" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuPortal>
-                  <DropdownMenuContent
-                    class="sidebar-action-menu"
-                    align="end"
-                    sideOffset={4}
-                    onCloseAutoFocus={(event) => {
-                      if (detailsId.value === workspace.id) event.preventDefault()
-                    }}
-                  >
-                    <ScrollArea class="menu-scroll">
-                      <DropdownMenuItem class="sidebar-action-item" onSelect={() => (detailsId.value = workspace.id)}>
-                        <Info size={15} aria-hidden="true" /> {t('details')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem class="sidebar-action-item" disabled={changing.value || index === 0}
-                        onSelect={() => void move(workspace.id, 'first')}>
-                        <ArrowUpToLine size={15} aria-hidden="true" /> {t('moveWorkspaceFirst')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem class="sidebar-action-item"
-                        disabled={changing.value || index === inbox.workspaces.length - 1}
-                        onSelect={() => void move(workspace.id, 'last')}>
-                        <ArrowDownToLine size={15} aria-hidden="true" /> {t('moveWorkspaceLast')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem class="sidebar-action-item danger" disabled={changing.value}
-                        onSelect={() => void close(workspace.id, index)}>
-                        <X size={15} aria-hidden="true" /> {t('closeWorkspace')}
-                      </DropdownMenuItem>
-                    </ScrollArea>
-                  </DropdownMenuContent>
-                </DropdownMenuPortal>
-              </DropdownMenuRoot>
+              <SidebarActionMenu
+                label={t('workspaceActions', { name: folderName(workspace.path) })}
+                disabled={saving.value}
+                onCloseAutoFocus={(event) => {
+                  if (detailsId.value === workspace.id) event.preventDefault()
+                }}
+              >
+                <SidebarActionItem
+                  icon={<Info />}
+                  label={t('details')}
+                  onSelect={() => (detailsId.value = workspace.id)}
+                />
+                <SidebarActionItem
+                  icon={<ArrowUpToLine />}
+                  label={t('moveWorkspaceFirst')}
+                  disabled={changing.value || index === 0}
+                  onSelect={() => void move(workspace.id, 'first')}
+                />
+                <SidebarActionItem
+                  icon={<ArrowDownToLine />}
+                  label={t('moveWorkspaceLast')}
+                  disabled={changing.value || index === inbox.workspaces.length - 1}
+                  onSelect={() => void move(workspace.id, 'last')}
+                />
+                <SidebarActionItem
+                  icon={<X />}
+                  label={t('closeWorkspace')}
+                  disabled={changing.value}
+                  destructive
+                  onSelect={() => void close(workspace.id, index)}
+                />
+              </SidebarActionMenu>
               <DialogRoot
                 open={detailsId.value === workspace.id}
                 onUpdate:open={(open) => { if (!open) detailsId.value = undefined }}

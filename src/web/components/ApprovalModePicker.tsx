@@ -49,7 +49,7 @@ export const ApprovalModePicker = defineComponent({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
-            <DropdownMenuContent class="sidebar-action-menu composer-option-menu composer-approval-menu" side="top" sideOffset={8}>
+            <DropdownMenuContent class="composer-option-menu composer-approval-menu" side="top" sideOffset={8}>
               <DropdownMenuLabel class="composer-option-menu-label">{t('workspaceApprovalMode')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 aria-label={t('workspaceApprovalMode')}
