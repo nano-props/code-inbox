@@ -2,7 +2,7 @@ import { AppError, isAppErrorCode } from '#/shared/errors.ts'
 import { messageResultHeader } from '#/shared/web-routes.ts'
 import { t } from '#/web/i18n/index.ts'
 import { workspaceFilesPath } from '#/shared/workspace-files.ts'
-import type { WorkspaceFileList, WorkspaceFilePreview } from '#/shared/workspace-files.ts'
+import type { WorkspaceFileList, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
 import type { BuildInfo } from '#/shared/build-info.ts'
 import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/chat.ts'
 
@@ -22,7 +22,13 @@ export interface History {
 }
 
 async function request<T>(
-  path: string, body?: object, { signal, trackMessage }: { signal?: AbortSignal; trackMessage?: boolean } = {},
+  path: string,
+  body?: object,
+  { signal, trackMessage, parse = (response) => response.json() }: {
+    signal?: AbortSignal
+    trackMessage?: boolean
+    parse?: (response: Response) => Promise<T>
+  } = {},
 ): Promise<T> {
   const multipart = body instanceof FormData
   const response = await fetch(
@@ -52,7 +58,7 @@ async function request<T>(
       typeof payload?.error === 'string' ? payload.error : t('requestFailed', { status: response.status }),
     )
   }
-  return response.json().catch((cause) => {
+  return parse(response).catch((cause) => {
     if (trackMessage) throw new AppError('messageDeliveryUnknown')
     throw cause
   })
@@ -86,8 +92,18 @@ export const api = {
     request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/move', { edge }),
   workspaceFiles: (id: string, path: string, signal: AbortSignal) =>
     request<WorkspaceFileList>(workspaceFilesPath(id) + '/list', { path }, { signal: fileReadSignal(signal) }),
-  previewWorkspaceFile: (id: string, path: string, signal: AbortSignal) =>
-    request<WorkspaceFilePreview>(workspaceFilesPath(id) + '/preview', { path }, { signal: fileReadSignal(signal) }),
+  previewWorkspaceFile: async (id: string, path: string, signal: AbortSignal) => {
+    const readSignal = fileReadSignal(signal)
+    try {
+      return await request<WorkspaceFileTextPreview | Blob>(workspaceFilesPath(id) + '/preview', { path }, {
+        signal: readSignal,
+        parse: (response) => response.headers.get('Content-Type')?.startsWith('image/') ? response.blob() : response.json(),
+      })
+    } catch (cause) {
+      if (readSignal.reason?.name === 'TimeoutError') throw new AppError('workspaceFilePreviewTimedOut')
+      throw cause
+    }
+  },
   deleteWorkspaceFile: (id: string, path: string) =>
     request<{ ok: true }>(workspaceFilesPath(id) + '/delete', { path }, { signal: AbortSignal.timeout(20_000) }),
   workspaceFileDownload: (id: string, path: string) =>

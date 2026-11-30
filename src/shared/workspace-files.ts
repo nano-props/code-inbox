@@ -9,7 +9,7 @@ export interface WorkspaceFileList {
   truncated: boolean
 }
 
-export interface WorkspaceFilePreview {
+export interface WorkspaceFileTextPreview {
   text: string
   truncated: boolean
 }

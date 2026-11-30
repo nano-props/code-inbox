@@ -6,12 +6,21 @@ import { Readable } from 'node:stream'
 import { execa } from 'execa'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import { getMimeType } from 'hono/utils/mime'
 import { AppError } from '#/shared/errors.ts'
 import type { Workspace } from '#/shared/chat.ts'
-import type { WorkspaceFile } from '#/shared/workspace-files.ts'
+import type { WorkspaceFile, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
 
 const maxDirectoryEntries = 50_000
-const maxPreviewBytes = 256 * 1024
+const maxTextPreviewBytes = 256 * 1024
+const maxImagePreviewBytes = 20 * 1024 * 1024
+const imageSignatureBytes = 12
+const previewImageSignatures = new Map([
+  ['image/gif', /^GIF8[79]a/],
+  ['image/jpeg', /^\xff\xd8\xff/],
+  ['image/png', /^\x89PNG\r\n\x1a\n/],
+  ['image/webp', /^RIFF.{4}WEBP/s],
+])
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
 // Linux O_PATH keeps a parent descriptor without requiring read permission.
 const linuxPathOnly = 0o10000000
@@ -166,40 +175,59 @@ async function listDirectory(directory: string, root: string, path: string, sign
 }
 
 async function openFile(root: string, path: string) {
-  const file = await workspaceFile(root, path, 'read')
-  const handle = await openWithoutLinks(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const resolvedPath = await workspaceFile(root, path, 'read')
+  const handle = await openWithoutLinks(resolvedPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     if (!(await handle.stat()).isFile()) throw new AppError('invalidWorkspaceFile')
-    return handle
+    return { handle, resolvedPath }
   } catch (error) {
     await handle.close()
     throw error
   }
 }
 
-async function previewFile(root: string, path: string) {
-  const handle = await openFile(root, path)
+function decodePreviewText(bytes: Buffer, truncated: boolean) {
+  if (bytes.includes(0)) return undefined
   try {
-    const buffer = Buffer.alloc(maxPreviewBytes + 1)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
+  } catch {
+    return undefined
+  }
+}
+
+function streamFile(handle: FileHandle, headers: HeadersInit, maxBytes?: number) {
+  const options = maxBytes === undefined ? undefined : { start: 0, end: maxBytes - 1 }
+  const stream = Readable.toWeb(handle.createReadStream(options)) as unknown as ReadableStream<Uint8Array>
+  return new Response(stream, { headers })
+}
+
+async function previewFile(root: string, path: string, c: Context) {
+  const { handle, resolvedPath } = await openFile(root, path)
+  let streaming = false
+  try {
+    const buffer = Buffer.alloc(maxTextPreviewBytes + 1)
     let length = 0
     while (length < buffer.length) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
       if (!bytesRead) break
       length += bytesRead
     }
-    const truncated = length > maxPreviewBytes
-    const bytes = buffer.subarray(0, Math.min(length, maxPreviewBytes))
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    let text: string
-    try {
-      text = decoder.decode(bytes, { stream: truncated })
-    } catch {
+    const truncated = length > maxTextPreviewBytes
+    const bytes = buffer.subarray(0, Math.min(length, maxTextPreviewBytes))
+    const text = decodePreviewText(bytes, truncated)
+    if (text !== undefined) return c.json<WorkspaceFileTextPreview>({ text, truncated })
+
+    const type = getMimeType(resolvedPath)
+    if (!type || !previewImageSignatures.get(type)?.test(bytes.toString('latin1', 0, imageSignatureBytes))) {
       throw new AppError('workspaceFileNotText')
     }
-    if (text.includes('\0')) throw new AppError('workspaceFileNotText')
-    return { text, truncated }
+    const { size } = await handle.stat()
+    if (size > maxImagePreviewBytes) throw new AppError('workspaceFileImageTooLarge', 413)
+    const response = streamFile(handle, { 'Content-Type': type }, maxImagePreviewBytes)
+    streaming = true
+    return response
   } finally {
-    await handle.close()
+    if (!streaming) await handle.close()
   }
 }
 
@@ -252,7 +280,7 @@ export function workspaceFileRoutes(getWorkspace: (id: string) => Workspace | un
   })
   routes.post('/:id/files/preview', async (c) => {
     const path = await requestPath(c)
-    return c.json(await previewFile(root(c), path).catch(filesystemError))
+    return previewFile(root(c), path, c).catch(filesystemError)
   })
   routes.post('/:id/files/delete', async (c) => {
     const path = await requestPath(c)
@@ -262,9 +290,8 @@ export function workspaceFileRoutes(getWorkspace: (id: string) => Workspace | un
   routes.get('/:id/files/download', async (c) => {
     const path = filePath(c.req.query('path'))
     const headers = downloadHeaders(path)
-    const handle = await openFile(root(c), path).catch(filesystemError)
-    const stream = Readable.toWeb(handle.createReadStream()) as unknown as ReadableStream<Uint8Array>
-    return new Response(stream, { headers })
+    const { handle } = await openFile(root(c), path).catch(filesystemError)
+    return streamFile(handle, headers)
   })
   return routes
 }

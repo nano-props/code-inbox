@@ -21,7 +21,8 @@ import {
 import { defineComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import type { PropType } from 'vue'
 import type { Workspace } from '#/shared/chat.ts'
-import type { WorkspaceFile, WorkspaceFilePreview } from '#/shared/workspace-files.ts'
+import { AppError } from '#/shared/errors.ts'
+import type { WorkspaceFile, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
 import { api } from '#/web/api.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
@@ -59,7 +60,7 @@ export const WorkspaceFilesDialog = defineComponent({
     const previewHeading = ref<HTMLElement>()
     const restoringScroll = ref(true)
     const previewNode = shallowRef<WorkspaceFile>()
-    const preview = shallowRef<WorkspaceFilePreview>()
+    const preview = shallowRef<WorkspaceFileTextPreview | { imageUrl: string }>()
     const previewError = shallowRef<Error>()
     const deleteTarget = shallowRef<DeleteTarget>()
     const deleteOpen = ref(false)
@@ -78,31 +79,36 @@ export const WorkspaceFilesDialog = defineComponent({
     })
     onBeforeUnmount(() => {
       deleteTarget.value = undefined
-      previewRequest?.abort()
+      clearPreview()
     })
 
     async function openFile(node: WorkspaceFile, focus = true) {
       if (node.kind === 'directory' || deleting.value) return
-      previewRequest?.abort()
+      clearPreview()
       const request = new AbortController()
       previewRequest = request
       previewNode.value = node
       if (focus) tree.saved.selected = node.path
-      preview.value = undefined
-      previewError.value = undefined
       if (focus) void nextTick(() => previewHeading.value?.focus())
       try {
         const content = await api.previewWorkspaceFile(workspaceId, node.path, request.signal)
-        if (!request.signal.aborted) preview.value = content
+        if (!request.signal.aborted) {
+          preview.value = content instanceof Blob ? { imageUrl: URL.createObjectURL(content) } : content
+        }
       } catch (cause) {
         if (!request.signal.aborted) previewError.value = asError(cause)
       }
     }
 
+    function releasePreviewContent() {
+      if (preview.value && 'imageUrl' in preview.value) URL.revokeObjectURL(preview.value.imageUrl)
+      preview.value = undefined
+    }
+
     function clearPreview() {
       previewRequest?.abort()
       previewNode.value = undefined
-      preview.value = undefined
+      releasePreviewContent()
       previewError.value = undefined
     }
 
@@ -231,6 +237,35 @@ export const WorkspaceFilesDialog = defineComponent({
       )
     }
 
+    function renderPreviewContent(node: WorkspaceFile) {
+      const error = previewError.value
+      if (error) return <p class="workspace-files-empty" role="alert">{displayError(error)}</p>
+
+      const content = preview.value
+      if (!content) {
+        return <p class="workspace-files-empty" role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>
+      }
+      if ('imageUrl' in content) {
+        return (
+          <div class="workspace-file-image">
+            <img key={content.imageUrl} src={content.imageUrl} alt={node.name} onError={() => {
+              if (preview.value !== content) return
+              releasePreviewContent()
+              previewError.value = new AppError('workspaceFileImageDecodeFailed')
+            }} />
+          </div>
+        )
+      }
+      return <>
+        {content.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilePreviewTruncated')}</p>}
+        {content.text ? (
+          <ScrollArea class="workspace-file-scroll" orientation="both">
+            <pre class="workspace-file-text">{content.text}</pre>
+          </ScrollArea>
+        ) : <p class="workspace-files-empty">{t('workspaceFileEmpty')}</p>}
+      </>
+    }
+
     return () => {
       const node = previewNode.value
       const listing = tree.root.value
@@ -300,16 +335,7 @@ export const WorkspaceFilesDialog = defineComponent({
                       <button class="icon-button" type="button" title={t('workspaceFilePreviewClose')}
                         aria-label={t('workspaceFilePreviewClose')} onClick={closePreview}><X size={16} /></button>
                     </header>
-                    {previewError.value ? <p class="workspace-files-empty" role="alert">{displayError(previewError.value)}</p>
-                      : preview.value ? <>
-                        {preview.value.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilePreviewTruncated')}</p>}
-                        {preview.value.text ? (
-                          <ScrollArea class="workspace-file-scroll" orientation="both">
-                            <pre class="workspace-file-text">{preview.value.text}</pre>
-                          </ScrollArea>
-                        )
-                          : <p class="workspace-files-empty">{t('workspaceFileEmpty')}</p>}
-                      </> : <p class="workspace-files-empty" role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>}
+                    {renderPreviewContent(node)}
                   </section>
                 )}
               </div>

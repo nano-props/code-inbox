@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execa } from 'execa'
@@ -65,6 +65,67 @@ test('workspace file routes scope reads and deletion to the registered root', as
     expect(await download.text()).toBe('hello workspace')
   } finally {
     await rm(fixture, { recursive: true, force: true })
+  }
+})
+
+test('previews preserve UTF-8 text and stream images with matching extensions and signatures', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'inbox-image-preview-')))
+  try {
+    const app = filesApp(root)
+    const images = [
+      ['sample.PNG', 'image/png', '89504e470d0a1a0a'],
+      ['sample.jpg', 'image/jpeg', 'ffd8ff'],
+      ['sample.jpeg', 'image/jpeg', 'ffd8ff'],
+      ['sample.gif', 'image/gif', '474946383961'],
+      ['sample.webp', 'image/webp', '524946460000000057454250'],
+    ] as const
+    const payload = Buffer.alloc(300 * 1024)
+    for (const [path, type, signature] of images) {
+      const contents = Buffer.concat([Buffer.from(signature, 'hex'), payload])
+      await writeFile(join(root, path), contents)
+      const preview = await post(app, 'preview', path)
+      expect(preview.status).toBe(200)
+      expect(preview.headers.get('Content-Type')).toBe(type)
+      expect(Buffer.from(await preview.arrayBuffer()).equals(contents)).toBe(true)
+    }
+    for (const [path, text] of [
+      ['note.txt', 'GIF89a format, explained.\n'],
+      ['note.gif', 'GIF89a format, explained.\n'],
+      ['damaged.png', '这是普通文本。\n'],
+      ['README', 'Text without an extension.'],
+      ['sample.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>'],
+    ]) {
+      await writeFile(join(root, path), text)
+      expect(await (await post(app, 'preview', path)).json()).toEqual({ text, truncated: false })
+    }
+    await writeFile(join(root, 'binary.png'), Buffer.from([0, 0xff]))
+    expect((await post(app, 'preview', 'binary.png')).status).toBe(400)
+
+    const png = await readFile(join(root, 'sample.PNG'))
+    await symlink('sample.PNG', join(root, 'latest'))
+    const linkedImage = await post(app, 'preview', 'latest')
+    expect(linkedImage.headers.get('Content-Type')).toBe('image/png')
+    expect(Buffer.from(await linkedImage.arrayBuffer()).equals(png)).toBe(true)
+
+    await symlink('README', join(root, 'note.png'))
+    expect(await (await post(app, 'preview', 'note.png')).json()).toEqual({ text: 'Text without an extension.', truncated: false })
+
+    const limit = 20 * 1024 * 1024
+    const pngPath = join(root, 'large.png')
+    await writeFile(pngPath, png)
+    await truncate(pngPath, limit)
+    const atLimit = await post(app, 'preview', 'large.png')
+    expect(atLimit.status).toBe(200)
+    expect((await atLimit.arrayBuffer()).byteLength).toBe(limit)
+
+    await truncate(pngPath, limit + 1)
+    const overLimit = await post(app, 'preview', 'large.png')
+    expect(overLimit.status).toBe(413)
+    expect(await overLimit.json()).toEqual({ code: 'workspaceFileImageTooLarge' })
+    const download = await app.request('/workspaces/workspace/files/download?path=large.png')
+    expect((await download.arrayBuffer()).byteLength).toBe(limit + 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 
