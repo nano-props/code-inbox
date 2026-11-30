@@ -143,19 +143,15 @@ test('workspace switches restore the last conversation independently of history 
   }
 })
 
-test('restoring an archived conversation does not interrupt a newer workspace switch', async () => {
+test('a remembered archived conversation opens in the archive', async () => {
   const restoreStorage = mockStorage(new Map([[storageKeys.workspaceThread(workspace.id), thread.id]]))
   try {
     const other = { id: 'other', path: '/other' }
-    const pendingHistory = Promise.withResolvers<History>()
-    const { store, router } = await openInbox(() => pendingHistory.promise, '/workspaces/other', {
-      workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
-    })
-    await store.switchWorkspace(workspace.id)
-    const switching = store.switchWorkspace(other.id)
-    pendingHistory.resolve({ ...history(1, 0, null), archived: true })
-    expect(await switching).toBeUndefined()
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other')
+    const { store, router } = await openInbox(
+      async () => ({ ...history(1, 0, null), archived: true }),
+      '/workspaces/other',
+      { workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }) },
+    )
 
     await store.switchWorkspace(workspace.id)
     await Bun.sleep(0)
@@ -164,26 +160,6 @@ test('restoring an archived conversation does not interrupt a newer workspace sw
   } finally {
     restoreStorage()
   }
-})
-
-test('an archive route correction does not interrupt opening a new conversation', async () => {
-  const pendingHistory = Promise.withResolvers<History>()
-  const { store, router } = await openInbox(() => pendingHistory.promise)
-  const creating = store.newConversation()
-  pendingHistory.resolve({ ...history(1, 0, null), archived: true })
-  expect(await creating).toBeUndefined()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/new')
-  expect(store.selectedId).toBeNull()
-})
-
-test('an archive route correction does not interrupt browser history navigation', async () => {
-  const pendingHistory = Promise.withResolvers<History>()
-  const { router } = await openInbox(() => pendingHistory.promise, '/workspaces/work')
-  await router.push('/workspaces/work/threads/thread')
-  router.back()
-  pendingHistory.resolve({ ...history(1, 0, null), archived: true })
-  await Bun.sleep(0)
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work')
 })
 
 test('unverified links preserve the last conversation and missing saved conversations return to the list', async () => {

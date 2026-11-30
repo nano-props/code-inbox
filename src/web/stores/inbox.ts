@@ -70,7 +70,6 @@ export const useInbox = defineStore('inbox', () => {
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
   let router: Router | undefined
   let stopRoute: (() => void) | undefined
-  let pendingUserNavigation: Promise<unknown> | undefined
   const threads = ref<Thread[]>([])
   const threadsPhase = ref<LoadPhase>('idle')
   const threadsError = shallowRef<Error | null>(null)
@@ -286,61 +285,24 @@ export const useInbox = defineStore('inbox', () => {
     })
   }
 
-  function trackUserNavigation<T>(pending: Promise<T> | undefined) {
-    if (!pending) return
-    pendingUserNavigation = pending
-    return pending.finally(() => {
-      if (pendingUserNavigation === pending) pendingUserNavigation = undefined
-    })
-  }
-
-  function watchHistoryNavigation(appRouter: Router) {
-    let finish: (() => void) | undefined
-    const unlisten = appRouter.options.history.listen((destination) => {
-      finish?.()
-      const path = appRouter.resolve(destination).fullPath
-      const { promise, resolve } = Promise.withResolvers<void>()
-      const complete = (route: RouteLocationNormalizedLoaded) => {
-        if (route.fullPath === path || route.redirectedFrom?.fullPath === path) finish?.()
-      }
-      const removeAfter = appRouter.afterEach(complete)
-      const removeError = appRouter.onError((_error, route) => complete(route))
-      finish = () => {
-        removeAfter()
-        removeError()
-        finish = undefined
-        resolve()
-      }
-      void trackUserNavigation(promise)
-    })
-    return () => {
-      unlisten()
-      finish?.()
-    }
-  }
-
   function openConversation(threadId: string) {
-    if (activeWorkspaceId.value) {
-      return trackUserNavigation(goTo(activeWorkspaceId.value, { threadId, list: listView.value }))
-    }
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, { threadId, list: listView.value })
   }
 
   function newConversation() {
-    if (activeWorkspaceId.value) return trackUserNavigation(goTo(activeWorkspaceId.value, 'draft'))
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, 'draft')
   }
 
   function showConversationList() {
     const route = router?.currentRoute.value
     const workspaceId = route?.params.workspaceId
     if (route && showsChat(route) && typeof workspaceId === 'string') {
-      return trackUserNavigation(goTo(workspaceId, inboxList(route)))
+      return goTo(workspaceId, inboxList(route))
     }
   }
 
   function setArchiveView(archived: boolean) {
-    if (activeWorkspaceId.value) {
-      return trackUserNavigation(goTo(activeWorkspaceId.value, archived ? 'archive' : 'workspace'))
-    }
+    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, archived ? 'archive' : 'workspace')
   }
 
   function applyRoute(route: RouteLocationNormalizedLoaded, previousRoute?: RouteLocationNormalizedLoaded) {
@@ -429,13 +391,8 @@ export const useInbox = defineStore('inbox', () => {
     if (!router || !workspaces.value.some((entry) => entry.id === id)) return
     // A duplicate navigation cancels an earlier workspace switch that has yet to commit.
     const route = router.currentRoute.value
-    const pending = route.params.workspaceId === id ? router.push(route.fullPath) : goTo(id, rememberedWorkspaceView(id))
-    return trackUserNavigation(pending)
-  }
-
-  async function waitForUserNavigation(signal: AbortSignal) {
-    // Let the user's navigation commit and abort the old history read before correcting its route.
-    while (pendingUserNavigation && !signal.aborted) await pendingUserNavigation
+    if (route.params.workspaceId === id) return router.push(route.fullPath)
+    return goTo(id, rememberedWorkspaceView(id))
   }
 
   async function addWorkspace(path: string) {
@@ -495,7 +452,7 @@ export const useInbox = defineStore('inbox', () => {
     const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
       ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
     const nextId = next?.id ?? catalog.defaultId ?? ''
-    void trackUserNavigation(goTo(nextId, rememberedWorkspaceView(nextId, listView.value), { replace: true }))
+    void goTo(nextId, rememberedWorkspaceView(nextId, listView.value), { replace: true })
   }
 
   async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
@@ -632,7 +589,6 @@ export const useInbox = defineStore('inbox', () => {
     conversationError.value = null
     try {
       const result = await api.history(workspaceId, id, undefined, signal)
-      if (pendingUserNavigation) await waitForUserNavigation(signal)
       if (signal.aborted) return
       const placement = threadPlacements.get(id)
       const action = placement && placement.revision > metadataAtStart ? placement.action : undefined
@@ -662,8 +618,6 @@ export const useInbox = defineStore('inbox', () => {
       if (signal.aborted) return
       if (cause instanceof AppError && (cause.code === 'wrongWorkspace' || cause.code === 'threadNotFound')
         && forgetWorkspaceThread(workspaceId, id)) {
-        if (pendingUserNavigation) await waitForUserNavigation(signal)
-        if (signal.aborted) return
         const failure = await goTo(workspaceId, listView.value, { replace: true, reportError: false })
         if (signal.aborted || !failure) return
       }
@@ -821,12 +775,7 @@ export const useInbox = defineStore('inbox', () => {
     if (router) return loadWorkspaces()
     ++lifecycle
     router = appRouter
-    const unwatch = watch(appRouter.currentRoute, applyRoute)
-    const unlisten = watchHistoryNavigation(appRouter)
-    stopRoute = () => {
-      unwatch()
-      unlisten()
-    }
+    stopRoute = watch(appRouter.currentRoute, applyRoute)
     if (typeof window !== 'undefined') window.addEventListener('storage', syncApprovalStorage)
     return loadWorkspaces()
   }
@@ -863,7 +812,6 @@ export const useInbox = defineStore('inbox', () => {
     resetThreadMutations()
     stopRoute?.()
     stopRoute = undefined
-    pendingUserNavigation = undefined
     if (typeof window !== 'undefined') window.removeEventListener('storage', syncApprovalStorage)
     router = undefined
     activeWorkspaceId.value = ''
