@@ -6,6 +6,7 @@ import type { MessageKey } from '#/web/i18n/en.ts'
 import { t } from '#/web/i18n/index.ts'
 import { FileChangeList } from '#/web/inbox/chat/FileChangeList.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
+import './turn-progress.css'
 
 const actionLabels = {
   read: 'activityRead',
@@ -38,7 +39,7 @@ function indicator(status: keyof typeof indicators) {
   const { icon: Icon, label } = indicators[status]
   return (
     <span class={['activity-indicator', `activity-${status}`]}>
-      <Icon size={13} aria-hidden="true" />
+      <Icon size={13} aria-hidden="true" class={status === 'inProgress' ? 'activity-spinner' : undefined} />
       <span class="sr-only">{t(label)}</span>
     </span>
   )
@@ -84,22 +85,23 @@ function renderActionDetails(details: ActivityDetails) {
 }
 
 function renderAction(item: Exclude<ActivityItem, { kind: 'summary' }>, active: boolean) {
+  const { details } = item
+  const Row = details ? 'summary' : 'div'
   const row = (
-    <>
+    <Row class="turn-progress-action-row">
       {indicator(!active && item.status === 'inProgress' ? 'interrupted' : item.status)}
-      <span class="turn-progress-action-label">{actionText(item)}</span>
-    </>
+      <span>{actionText(item)}</span>
+      {details && <ChevronRight size={13} aria-hidden="true" class="turn-progress-action-chevron" />}
+    </Row>
   )
   return (
     <li key={item.id}>
-      {item.details ? (
+      {details ? (
         <details class="turn-progress-action">
-          <summary class="turn-progress-action-row">
-            {row}<ChevronRight size={13} aria-hidden="true" class="turn-progress-action-chevron" />
-          </summary>
-          <div class="turn-progress-action-details">{renderActionDetails(item.details)}</div>
+          {row}
+          <div class="turn-progress-action-details">{renderActionDetails(details)}</div>
         </details>
-      ) : <div class="turn-progress-action-row">{row}</div>}
+      ) : row}
     </li>
   )
 }
