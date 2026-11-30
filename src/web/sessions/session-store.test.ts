@@ -17,12 +17,12 @@ test('retry aborts a pending session check and ignores a late result', async () 
     }
     const pending = session.checkSession()
 
-    api.getSession = async () => ({ required: true, signedIn: true })
+    api.getSession = async () => ({ signedIn: true })
     await session.checkSession()
     expect(firstSignal?.aborted).toBe(true)
     expect(session.phase).toBe('ready')
 
-    first.resolve({ required: true, signedIn: false })
+    first.resolve({ signedIn: false })
     await pending
     expect(session.phase).toBe('ready')
     expect(session.error).toBeNull()

@@ -1,5 +1,5 @@
 export const maxAttachmentCount = 5
-export const maxAttachmentBytes = 5 * 1024 * 1024
+const maxAttachmentBytes = 5 * 1024 * 1024
 export const maxAttachmentBatchBytes = 12 * 1024 * 1024
 
 export function attachmentLimitError(files: readonly File[]) {

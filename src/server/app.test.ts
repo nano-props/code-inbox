@@ -38,7 +38,7 @@ test('mounted routes share the request guards and keep login and web pages publi
     })
 
     const status = await app.request('/api/session')
-    expect(await status.json()).toEqual({ required: true, signedIn: false })
+    expect(await status.json()).toEqual({ signedIn: false })
     expect(status.headers.get('Cache-Control')).toBe('no-store')
     expect((await app.request('/api/session', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403)
     const protectedRequest = await app.request('/api/workspaces')
@@ -51,10 +51,11 @@ test('mounted routes share the request guards and keep login and web pages publi
       body: JSON.stringify({ password: 'test-password' }),
     })
     expect(login.status).toBe(200)
+    expect(await login.json()).toEqual({ signedIn: true })
     const cookie = login.headers.get('Set-Cookie')?.split(';', 1)[0] ?? ''
     const headers = { Cookie: cookie, 'Content-Type': 'application/json' }
     const session = await app.request('/api/session', { headers })
-    expect(await session.json()).toEqual({ required: true, signedIn: true })
+    expect(await session.json()).toEqual({ signedIn: true })
     const catalog = await app.request('/api/workspaces', { headers })
     expect(await catalog.json()).toEqual(registry.catalog())
     const { defaultId } = registry.catalog()
@@ -96,7 +97,7 @@ test('mounted routes share the request guards and keep login and web pages publi
     expect(asset.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable')
 
     const logout = await app.request('/api/session/logout', { method: 'POST', headers, body: '{}' })
-    expect(await logout.json()).toEqual({ required: true, signedIn: false })
+    expect(await logout.json()).toEqual({ signedIn: false })
     expect(logout.headers.get('Set-Cookie')).toContain('Max-Age=0')
 
     const events = await app.request('/api/thread-events', { headers })

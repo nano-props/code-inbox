@@ -35,7 +35,7 @@ export const appErrors = {
   networkError: 'Unable to connect to the server',
 }
 
-export type AppErrorCode = keyof typeof appErrors
+type AppErrorCode = keyof typeof appErrors
 
 export function isAppErrorCode(value: unknown): value is AppErrorCode {
   return typeof value === 'string' && Object.hasOwn(appErrors, value)

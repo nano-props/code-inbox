@@ -14,7 +14,7 @@ export interface GenerationOptions {
   effort?: string
 }
 
-export type ApprovalPolicy = 'on-request' | 'never'
+type ApprovalPolicy = 'on-request' | 'never'
 export type ApprovalMode = ApprovalPolicy | 'full-access'
 
 export interface SendOptions extends GenerationOptions {

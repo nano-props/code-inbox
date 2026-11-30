@@ -1,6 +1,6 @@
 import type { ActivityDetails, ActivityItem, ActivityStatus, FileChange, TurnActivity } from '#/shared/threads.ts'
 
-export interface CodexFileChange {
+interface CodexFileChange {
   path: string
   kind: { type: FileChange['kind']; move_path?: string | null }
 }

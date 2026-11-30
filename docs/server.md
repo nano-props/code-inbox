@@ -43,7 +43,7 @@ restarts when the active password stays the same. Signing out clears the cookie 
 A copy of the cookie remains valid until it expires or the server password changes.
 API clients can send `Authorization: Bearer <password>`.
 The browser checks `GET /api/session` and signs in or out with `POST /api/session/login`
-and `POST /api/session/logout`.
+and `POST /api/session/logout`. Successful responses include the boolean `signedIn`.
 
 `GET /api/version` uses the same authentication and returns the running server’s package version
 and short Git commit hash, for example `{"version":"0.2.0","commit":"abc1234"}`. The `commit` field

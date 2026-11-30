@@ -7,7 +7,6 @@ import type { SessionStatus } from '#/shared/sessions.ts'
 
 export const useSession = defineStore('session', () => {
   const phase = ref<'checking' | 'ready' | 'login' | 'error'>('checking')
-  const required = ref(false)
   const busy = ref(false)
   const error = ref<Error | null>(null)
   let sessionCheck: AbortController | undefined
@@ -15,7 +14,6 @@ export const useSession = defineStore('session', () => {
   onScopeDispose(() => sessionCheck?.abort())
 
   function update(status: SessionStatus) {
-    required.value = status.required
     phase.value = status.signedIn ? 'ready' : 'login'
   }
 
@@ -70,5 +68,5 @@ export const useSession = defineStore('session', () => {
     }
   }
 
-  return { phase, required, busy, error, checkSession, signIn, signOut, showLogin }
+  return { phase, busy, error, checkSession, signIn, signOut, showLogin }
 })

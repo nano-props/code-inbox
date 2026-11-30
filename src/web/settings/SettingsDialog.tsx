@@ -139,7 +139,7 @@ export const SettingsDialog = defineComponent({
                     : <code>{version.value}</code>}
                 </span>
               </div>
-              {session.required && (
+              {session.phase === 'ready' && (
                 <div class="settings-row settings-account">
                   <button class="quiet-button" type="button" disabled={session.busy} onClick={() => void session.signOut()}>
                     <LogOut size={16} aria-hidden="true" />
