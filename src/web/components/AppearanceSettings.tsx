@@ -1,5 +1,5 @@
 import { displayError, languages, t } from '#/web/i18n/index.ts'
-import { defineComponent } from 'vue'
+import { defineComponent, ref, watch } from 'vue'
 import { Check, ChevronDown, LogOut, Settings, X } from '@lucide/vue'
 import {
   DialogClose,
@@ -21,6 +21,8 @@ import {
   SelectValue,
   SelectViewport,
 } from 'reka-ui'
+import { formatBuildInfo } from '#/shared/build-info.ts'
+import { api } from '#/web/api.ts'
 import { useAuth } from '#/web/stores/auth.ts'
 import { modes, palettes, usePreferences } from '#/web/stores/preferences.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
@@ -74,8 +76,24 @@ export const AppearanceSettings = defineComponent({
   setup() {
     const auth = useAuth()
     const preferences = usePreferences()
+    const open = ref(false)
+    const version = ref<string | null>()
+
+    watch(open, async (isOpen, _, onCleanup) => {
+      if (!isOpen) return
+      version.value = undefined
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      try {
+        const build = await api.version(controller.signal)
+        if (!controller.signal.aborted) version.value = formatBuildInfo(build)
+      } catch {
+        if (!controller.signal.aborted) version.value = null
+      }
+    })
+
     return () => (
-      <DialogRoot>
+      <DialogRoot open={open.value} onUpdate:open={(value) => { open.value = value }}>
         <DialogTrigger asChild>
           <button class="icon-button" type="button" title={t('settings')} aria-label={t('settings')}>
             <Settings size={16} />
@@ -113,6 +131,14 @@ export const AppearanceSettings = defineComponent({
                 options={[{ id: 'auto', label: t('system') }, ...languages]}
                 onChange={preferences.setLanguage}
               />
+              <div class="settings-row">
+                <span>{t('version')}</span>
+                <span class="settings-version" role="status">
+                  {version.value === undefined ? t('loading')
+                    : version.value === null ? t('versionUnavailable')
+                    : <code>{version.value}</code>}
+                </span>
+              </div>
               {auth.required && (
                 <div class="settings-row settings-account">
                   <button class="quiet-button" type="button" disabled={auth.busy} onClick={() => void auth.signOut()}>

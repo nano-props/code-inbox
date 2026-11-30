@@ -8,6 +8,8 @@ export const en = {
   themePreset: 'Theme preset',
   appearance: 'Appearance',
   language: 'Language',
+  version: 'Version',
+  versionUnavailable: 'Version unavailable',
   system: 'System',
   light: 'Light',
   dark: 'Dark',

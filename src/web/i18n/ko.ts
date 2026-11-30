@@ -7,6 +7,8 @@ export const ko = {
   themePreset: '테마 프리셋',
   appearance: '외관',
   language: '언어',
+  version: '버전',
+  versionUnavailable: '버전 정보를 불러올 수 없음',
   system: '시스템 설정 따르기',
   light: '라이트',
   dark: '다크',

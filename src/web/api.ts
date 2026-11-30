@@ -1,6 +1,7 @@
 import { AppError, isAppErrorCode } from '#/shared/errors.ts'
 import { messageResultHeader } from '#/shared/web-routes.ts'
 import { t } from '#/web/i18n/index.ts'
+import type { BuildInfo } from '#/shared/build-info.ts'
 import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/chat.ts'
 
 export interface AuthStatus {
@@ -70,6 +71,7 @@ export const api = {
   auth: (signal: AbortSignal) => request<AuthStatus>('/auth', undefined, { signal }),
   login: (password: string) => request<AuthStatus>('/auth/login', { password }),
   logout: () => request<AuthStatus>('/auth/logout', {}),
+  version: (signal: AbortSignal) => request<BuildInfo>('/version', undefined, { signal }),
   workspaces: () => request<WorkspaceCatalog>('/workspaces'),
   addWorkspace: (path: string) => request<Workspace & WorkspaceCatalog>('/workspaces', { path }),
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),

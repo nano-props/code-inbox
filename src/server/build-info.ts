@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
+import type { BuildInfo } from '#/shared/build-info.ts'
 
 interface PackageMetadata {
   version: string
@@ -7,6 +8,7 @@ interface PackageMetadata {
 }
 
 declare const __BUILD_PACKAGE_METADATA__: PackageMetadata
+declare const __BUILD_COMMIT__: string | null
 
 export async function readPackageMetadata(): Promise<PackageMetadata> {
   if (typeof __BUILD_PACKAGE_METADATA__ !== 'undefined') return __BUILD_PACKAGE_METADATA__
@@ -20,9 +22,15 @@ export async function readPackageMetadata(): Promise<PackageMetadata> {
 }
 
 export function readSourceCommit(): string | null {
-  const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
-    cwd: resolve(import.meta.dirname, '../..'),
+  const gitDir = resolve(import.meta.dirname, '../../.git')
+  const result = spawnSync('git', ['--git-dir', gitDir, 'rev-parse', '--short', 'HEAD'], {
     encoding: 'utf8',
   })
   return result.status === 0 ? result.stdout.trim() : null
+}
+
+export async function getBuildInfo(): Promise<BuildInfo> {
+  const { version } = await readPackageMetadata()
+  const commit = typeof __BUILD_COMMIT__ === 'undefined' ? readSourceCommit() : __BUILD_COMMIT__
+  return { version, commit }
 }

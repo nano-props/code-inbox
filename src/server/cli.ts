@@ -1,7 +1,6 @@
 import { parseArgs } from 'node:util'
-import { readPackageMetadata, readSourceCommit } from '#/server/build-info.ts'
-
-declare const __BUILD_COMMIT__: string | null
+import { formatBuildInfo } from '#/shared/build-info.ts'
+import { getBuildInfo, readPackageMetadata } from '#/server/build-info.ts'
 
 const help = `Usage: code-inbox <command> [options]
 
@@ -32,9 +31,7 @@ async function runCli([command, ...args]: string[]) {
     return
   }
   if (args.length === 0 && (command === '-v' || command === '--version')) {
-    const { version } = await readPackageMetadata()
-    const commit = typeof __BUILD_COMMIT__ === 'undefined' ? readSourceCommit() : __BUILD_COMMIT__
-    console.log(commit ? `${version} (${commit})` : version)
+    console.log(formatBuildInfo(await getBuildInfo()))
     return
   }
   if (command !== 'serve') throw new Error(`Unknown command or option: ${command}. Run code-inbox --help for usage.`)

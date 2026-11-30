@@ -15,6 +15,7 @@ import { inboxPaths, messageResultHeader } from '#/shared/web-routes.ts'
 import { startCodex } from '#/server/codex.ts'
 import { inboxAuth } from '#/server/auth.ts'
 import { openAttachmentStore } from '#/server/attachments.ts'
+import { getBuildInfo } from '#/server/build-info.ts'
 import { conversations } from '#/server/conversations.ts'
 import { conversationEvents } from '#/server/conversation-events.ts'
 import { loadLoginPassword } from '#/server/login-password.ts'
@@ -44,6 +45,7 @@ const registry = await openWorkspaces(
   Boolean(process.env.INBOX_WORKSPACE),
 )
 const { password, generated: generatedPassword } = await loadLoginPassword(dataDir, process.env.INBOX_PASSWORD)
+const buildInfo = await getBuildInfo()
 const app = new Hono()
 const auth = inboxAuth(password)
 const attachments = await openAttachmentStore(resolve(dataDir, 'uploads'), attachmentStorageBytes)
@@ -160,6 +162,7 @@ if (!shutdown.signal.aborted) {
     return c.json({ error: error.message }, 502)
   })
 
+  app.get('/api/version', (c) => c.json(buildInfo))
   app.get('/api/workspaces', (c) => c.json(registry.catalog()))
   app.post('/api/workspaces', async (c) => {
     const body = await c.req.json().catch(() => null)

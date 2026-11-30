@@ -7,6 +7,8 @@ export const ja = {
   themePreset: 'テーマプリセット',
   appearance: '外観',
   language: '言語',
+  version: 'バージョン',
+  versionUnavailable: 'バージョンを取得できません',
   system: 'システムに従う',
   light: 'ライト',
   dark: 'ダーク',

@@ -7,6 +7,8 @@ export const zh = {
   themePreset: '主题预设',
   appearance: '外观',
   language: '语言',
+  version: '版本',
+  versionUnavailable: '无法获取版本',
   system: '跟随系统',
   light: '浅色',
   dark: '深色',
