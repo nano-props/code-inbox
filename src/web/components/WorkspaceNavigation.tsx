@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '#/web/i18n/index.ts'
-import { defineComponent, nextTick, ref } from 'vue'
-import { ArrowDownToLine, ArrowUpToLine, Folder, Info, Plus, X } from '@lucide/vue'
+import { defineComponent, nextTick, ref, shallowRef } from 'vue'
+import { ArrowDownToLine, ArrowUpToLine, Folder, FolderTree, Info, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -13,6 +13,7 @@ import {
 } from 'reka-ui'
 import type { WorkspaceOrderEdge } from '#/shared/chat.ts'
 import { useInbox } from '#/web/stores/inbox.ts'
+import { WorkspaceFilesDialog } from '#/web/components/WorkspaceFilesDialog.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
 
@@ -33,6 +34,7 @@ export const WorkspaceNavigation = defineComponent({
     const changing = ref(false)
     const rowError = ref<Error | null>(null)
     const detailsId = ref<string>()
+    const files = shallowRef<{ id: string; open: boolean }>()
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -210,9 +212,14 @@ export const WorkspaceNavigation = defineComponent({
                 label={t('workspaceActions', { name: folderName(workspace.path) })}
                 disabled={saving.value}
                 onCloseAutoFocus={(event) => {
-                  if (detailsId.value === workspace.id) event.preventDefault()
+                  if (detailsId.value === workspace.id || files.value?.id === workspace.id) event.preventDefault()
                 }}
               >
+                <SidebarActionItem
+                  icon={<FolderTree />}
+                  label={t('workspaceFiles')}
+                  onSelect={() => (files.value = { id: workspace.id, open: true })}
+                />
                 <SidebarActionItem
                   icon={<Info />}
                   label={t('details')}
@@ -238,6 +245,19 @@ export const WorkspaceNavigation = defineComponent({
                   onSelect={() => void close(workspace.id, index)}
                 />
               </SidebarActionMenu>
+              {files.value?.id === workspace.id && (
+                <WorkspaceFilesDialog
+                  workspace={workspace}
+                  name={folderName(workspace.path)}
+                  open={files.value.open}
+                  onClose={() => (files.value = { id: workspace.id, open: false })}
+                  onClosed={() => {
+                    if (files.value?.id !== workspace.id || files.value.open) return
+                    files.value = undefined
+                    workspaceMenu(workspace.id)?.focus()
+                  }}
+                />
+              )}
               <DialogRoot
                 open={detailsId.value === workspace.id}
                 onUpdate:open={(open) => { if (!open) detailsId.value = undefined }}

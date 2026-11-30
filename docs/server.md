@@ -57,3 +57,7 @@ The quota includes existing and in-flight attachments, with a 4 KiB minimum per 
 directory. When it fills up, text messages still work. To reclaim space, stop the server and remove
 unneeded `batch-*` directories under `INBOX_DATA_DIR/uploads` before restarting. Threads that
 refer to those files will lose access to their stored copies. Use one server instance per data directory.
+
+## Workspace file deletion
+
+After confirmation, the file dialog permanently removes the entry at the displayed path in the workspace. Deleting a symbolic link removes the link itself.

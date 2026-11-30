@@ -19,6 +19,7 @@ import { getBuildInfo } from '#/server/build-info.ts'
 import { conversations } from '#/server/conversations.ts'
 import { conversationEvents } from '#/server/conversation-events.ts'
 import { loadLoginPassword } from '#/server/login-password.ts'
+import { workspaceFileRoutes } from '#/server/workspace-files.ts'
 import { openWorkspaces, workspacePath } from '#/server/workspaces.ts'
 
 const host = process.env.INBOX_HOST || '127.0.0.1'
@@ -162,6 +163,7 @@ if (!shutdown.signal.aborted) {
     return c.json({ error: error.message }, 502)
   })
 
+  app.route('/api/workspaces', workspaceFileRoutes(registry.get))
   app.get('/api/version', (c) => c.json(buildInfo))
   app.get('/api/workspaces', (c) => c.json(registry.catalog()))
   app.post('/api/workspaces', async (c) => {

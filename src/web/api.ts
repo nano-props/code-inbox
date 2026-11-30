@@ -1,6 +1,8 @@
 import { AppError, isAppErrorCode } from '#/shared/errors.ts'
 import { messageResultHeader } from '#/shared/web-routes.ts'
 import { t } from '#/web/i18n/index.ts'
+import { workspaceFilesPath } from '#/shared/workspace-files.ts'
+import type { WorkspaceFileList, WorkspaceFilePreview } from '#/shared/workspace-files.ts'
 import type { BuildInfo } from '#/shared/build-info.ts'
 import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadMutation, Turn, Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/chat.ts'
 
@@ -29,6 +31,7 @@ async function request<T>(
       ? { signal }
       : {
           method: 'POST',
+          signal,
           headers: multipart ? { 'X-Inbox-Upload': '1' } : { 'Content-Type': 'application/json' },
           body: multipart ? body : JSON.stringify(body),
         },
@@ -55,6 +58,10 @@ async function request<T>(
   })
 }
 
+function fileReadSignal(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+}
+
 const threadPath = (id: string) => '/threads/' + encodeURIComponent(id)
 function inWorkspace(path: string, workspace: string, cursor?: string, archived = false) {
   const params = new URLSearchParams({ workspace })
@@ -77,6 +84,14 @@ export const api = {
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
   moveWorkspace: (id: string, edge: WorkspaceOrderEdge) =>
     request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/move', { edge }),
+  workspaceFiles: (id: string, path: string, signal: AbortSignal) =>
+    request<WorkspaceFileList>(workspaceFilesPath(id) + '/list', { path }, { signal: fileReadSignal(signal) }),
+  previewWorkspaceFile: (id: string, path: string, signal: AbortSignal) =>
+    request<WorkspaceFilePreview>(workspaceFilesPath(id) + '/preview', { path }, { signal: fileReadSignal(signal) }),
+  deleteWorkspaceFile: (id: string, path: string) =>
+    request<{ ok: true }>(workspaceFilesPath(id) + '/delete', { path }, { signal: AbortSignal.timeout(20_000) }),
+  workspaceFileDownload: (id: string, path: string) =>
+    '/api' + workspaceFilesPath(id) + '/download?' + new URLSearchParams({ path }),
   models: (workspace: string, provider?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ workspace })
     if (provider) params.set('provider', provider)
