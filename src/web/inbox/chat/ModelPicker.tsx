@@ -60,15 +60,13 @@ export const ModelPicker = defineComponent({
 
     watch(() => inbox.navigation, () => { open.value = false }, { flush: 'sync' })
 
-    watch([() => inbox.activeWorkspaceId, provider, open, retry], async ([workspace, modelProvider, isOpen, attempt], [previousWorkspace, previousProvider, , previousAttempt], onCleanup) => {
-      loading.value = false
+    watch([() => inbox.activeWorkspaceId, provider, retry], async ([workspace, modelProvider], [previousWorkspace, previousProvider], onCleanup) => {
       if (workspace !== previousWorkspace || modelProvider !== previousProvider) {
         catalog.value = undefined
-        failed.value = false
       }
-      if (!isOpen || !workspace || catalog.value || (failed.value && attempt === previousAttempt)) return
       failed.value = false
-      loading.value = true
+      loading.value = Boolean(workspace)
+      if (!workspace) return
       const controller = new AbortController()
       onCleanup(() => controller.abort())
       try {
@@ -79,7 +77,7 @@ export const ModelPicker = defineComponent({
       } finally {
         if (!controller.signal.aborted) loading.value = false
       }
-    })
+    }, { immediate: true })
 
     function selectModel(value: unknown) {
       if (value === selectedOption.value) return

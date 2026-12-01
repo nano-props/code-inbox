@@ -11,7 +11,7 @@ const PlainMessage = defineComponent({
 const replyRenderer = shallowRef<Component>()
 let loadingReplies: Promise<void> | undefined
 
-function prepareReplies() {
+export function prepareReplies() {
   loadingReplies ??= import('#/web/inbox/chat/MarkdownReply.tsx').then(
     (module) => { replyRenderer.value = module.default },
     () => {},

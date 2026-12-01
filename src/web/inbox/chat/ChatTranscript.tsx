@@ -7,7 +7,7 @@ import inboxIcon from '#/web/inbox-icon.svg?no-inline'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
 import { AttachmentChips } from '#/web/inbox/chat/AttachmentChips.tsx'
 import { LoadStatus } from '#/web/components/LoadStatus.tsx'
-import { MessageBody } from '#/web/inbox/chat/MessageBody.tsx'
+import { MessageBody, prepareReplies } from '#/web/inbox/chat/MessageBody.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { TurnProgress } from '#/web/inbox/chat/TurnProgress.tsx'
 
@@ -78,6 +78,13 @@ export const ChatTranscript = defineComponent({
         if (message && inbox.outgoingMessage?.sending) followBottom()
       },
       { immediate: true, flush: 'post' },
+    )
+    watch(
+      () => Boolean(inbox.selectedThreadId || inbox.outgoingMessage),
+      (hasConversation) => {
+        if (hasConversation) prepareReplies()
+      },
+      { immediate: true },
     )
     watch([transcript, content], ([view, body], [previousView], onCleanup) => {
       if (!view || !body) return
