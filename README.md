@@ -1,6 +1,6 @@
 # Code Inbox
 
-Codex, OpenCode, and Devin in your browser. Switch workspaces and pick up where you left off.
+Code Inbox for AI Agents.
 
 ## Quick start
 

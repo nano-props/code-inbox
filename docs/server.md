@@ -53,7 +53,7 @@ The browser checks `GET /api/session` and signs in or out with `POST /api/sessio
 and `POST /api/session/logout`. Successful responses include the boolean `signedIn`.
 
 `GET /api/version` uses the same authentication and returns the running server’s package version
-and short Git commit hash, for example `{"version":"0.2.0","commit":"abc1234"}`. The `commit` field
+and short Git commit hash, for example `{"version":"0.2.1","commit":"abc1234"}`. The `commit` field
 is `null` when the hash is unavailable. Standalone binaries embed the hash at build time.
 
 For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
