@@ -67,6 +67,13 @@ async function openInbox(
   return { store, stream: streams[0]!, streams, router }
 }
 
+async function openConnectedInbox(...args: Parameters<typeof openInbox>) {
+  const opened = await openInbox(...args)
+  opened.stream.onopen()
+  await Promise.resolve()
+  return opened
+}
+
 afterEach(() => {
   inbox?.stop()
   Object.assign(api, originalApi)
@@ -248,7 +255,7 @@ test('unverified links preserve the last thread and missing saved threads return
 })
 
 test('a failed first history request can retry before sending is enabled', async () => {
-  const { store } = await openInbox(async () => { throw new Error('history unavailable') })
+  const { store } = await openConnectedInbox(async () => { throw new Error('history unavailable') })
   store.draft = 'Follow-up'
   expect(store.threadHistoryPhase).toBe('error')
   expect(store.canSend).toBe(false)
@@ -300,13 +307,33 @@ test('loading more threads preserves the visible list and retries the same page 
   await loading
   expect(store.loadingMoreThreads).toBe(false)
   expect(store.threads).toEqual([thread])
+  expect(store.threadsError?.message).toBe('older threads unavailable')
+  expect(store.error).toBeNull()
   expect(cursors).toEqual([undefined, 'earlier'])
 
-  api.listThreads = async (_workspace, cursor) => cursor
-    ? { data: [earlier], nextCursor: null }
-    : { data: [thread], nextCursor: 'earlier' }
-  await store.loadMoreThreads()
+  api.listThreads = async (_workspace, cursor) => {
+    expect(cursor).toBe('earlier')
+    return { data: [earlier], nextCursor: null }
+  }
+  await store.retryThreadList()
   expect(store.threads).toEqual([thread, earlier])
+  expect(store.threadsError).toBeNull()
+})
+
+test('a failed refresh keeps the loaded list and reports a retryable list error', async () => {
+  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work/threads')
+  api.listThreads = async () => { throw new Error('thread list unavailable') }
+  await store.refreshThreadList()
+  expect(store.threads).toEqual([thread])
+  expect(store.threadsPhase).toBe('ready')
+  expect(store.threadsError?.message).toBe('thread list unavailable')
+  expect(store.error).toBeNull()
+
+  const fresh = { ...thread, name: 'Refreshed thread' }
+  api.listThreads = async () => ({ data: [fresh], nextCursor: null })
+  await store.retryThreadList()
+  expect(store.threads).toEqual([fresh])
+  expect(store.threadsError).toBeNull()
 })
 
 test('archive navigation keeps the list and thread under the same path', async () => {
@@ -368,7 +395,7 @@ test('restoring the open thread returns to the archive list', async () => {
 })
 
 test('a new thread finishing after the user returns to the list does not reopen the chat', async () => {
-  const { store, router } = await openInbox(async () => history(1, 0, null), '/workspaces/work/draft')
+  const { store, router } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/draft')
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
   const created = { ...thread, id: 'created' }
   api.sendMessage = () => sent.promise
@@ -392,7 +419,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
   const read = Promise.withResolvers<ThreadHistory>()
-  const { store } = await openInbox(() => read.promise, '/workspaces/work/draft')
+  const { store } = await openConnectedInbox(() => read.promise, '/workspaces/work/draft')
   api.sendMessage = () => sent.promise
   store.draft = 'new thread'
   const sending = store.sendMessage()
@@ -429,7 +456,7 @@ test('a sent message stays visible when opening and revisiting its thread before
 
 test('only live input for the same receipt replaces the sending bubble before confirmation', async () => {
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
-  const { store, stream } = await openInbox(async () => history(1, 0, null))
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
   let receipt: string | undefined
   api.sendMessage = (_workspace, _text, _id, _files, _options, id) => {
     receipt = id
@@ -459,7 +486,7 @@ test('a created thread is selected only after the router accepts its URL', async
   const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
   const historyRequest = Promise.withResolvers<ThreadHistory>()
   const requestedIds: string[] = []
-  const { store, router } = await openInbox((_workspace, id) => {
+  const { store, router } = await openConnectedInbox((_workspace, id) => {
     requestedIds.push(id)
     return historyRequest.promise
   }, '/workspaces/work/draft')
@@ -495,6 +522,73 @@ test('HTTP renders the workspace while SSE waits for its first response', async 
   stream.onerror()
   expect(store.connection).toBe('offline')
   expect(store.threadHistoryPhase).toBe('ready')
+})
+
+test('an offline composer keeps the draft and resumes sending when the stream reconnects', async () => {
+  jest.useFakeTimers()
+  try {
+    let sends = 0
+    const { store, stream, streams } = await openInbox(async () => history(1, 0, null), undefined, {
+      sendMessage: async () => {
+        sends++
+        return { thread, live: { approvals: [], revision: 0 } }
+      },
+    })
+    const file = new File(['attached text'], 'notes.txt')
+    store.draft = 'Keep this draft'
+    store.attachFiles([file])
+    expect(store.canSend).toBe(false)
+    await store.sendMessage()
+    expect(sends).toBe(0)
+    stream.onopen()
+    await Promise.resolve()
+    expect(store.canSend).toBe(true)
+
+    stream.onerror()
+    expect(store.canSend).toBe(false)
+    await store.sendMessage()
+    expect(sends).toBe(0)
+    expect(store.draft).toBe('Keep this draft')
+    expect(store.draftFiles).toEqual([file])
+
+    const latest = Promise.withResolvers<ThreadHistory>()
+    api.getThreadHistory = () => latest.promise
+    jest.advanceTimersByTime(3_000)
+    streams[1]!.onopen()
+    expect(store.canSend).toBe(false)
+    await store.sendMessage()
+    expect(sends).toBe(0)
+    const running = turn(1, 'inProgress')
+    latest.resolve(history(1, 0, null, { revision: 1, approvals: [], turn: running }))
+    await Promise.resolve()
+    expect(store.active).toBe(true)
+    expect(store.canSend).toBe(false)
+    streams[1]!.publish({ type: 'live', threadId: thread.id, live: { revision: 2, approvals: [], turn: turn(1) } })
+    expect(store.canSend).toBe(true)
+    expect(store.draft).toBe('Keep this draft')
+    expect(store.draftFiles).toEqual([file])
+    await store.sendMessage()
+    expect(sends).toBe(1)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a failed thread sync keeps history readable and sending paused until retry succeeds', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 1, null))
+  store.draft = 'Follow-up'
+  api.getThreadHistory = async () => { throw new Error('sync unavailable') }
+  stream.onopen()
+  await Promise.resolve()
+  expect(store.connection).toBe('online')
+  expect(store.threadHistoryError?.message).toBe('sync unavailable')
+  expect(store.turns.map(({ id }) => id)).toEqual(['1'])
+  expect(store.canSend).toBe(false)
+
+  api.getThreadHistory = async () => history(1, 1, null)
+  await store.refreshThreadHistory()
+  expect(store.threadHistoryError).toBeNull()
+  expect(store.canSend).toBe(true)
 })
 
 test('opening the stream replaces outstanding initial HTTP reads', async () => {
@@ -551,68 +645,51 @@ test('the first stream connection can follow a server restart', async () => {
 })
 
 test('reconnecting refreshes the list while an older read is still pending', async () => {
-  const { store, stream } = await openInbox(async () => history(1, 0, null))
-  stream.onopen()
-  await Bun.sleep(0)
-  const oldList = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
-  const fresh = { ...thread, name: 'After reconnect' }
-  let signal: AbortSignal | undefined
-  api.listThreads = async (_workspace, _cursor, _archived, requestSignal) => {
-    if (signal) return { data: [fresh], nextCursor: null }
-    signal = requestSignal
-    return oldList.promise
+  jest.useFakeTimers()
+  try {
+    const { store, stream, streams } = await openInbox(async () => history(1, 0, null))
+    stream.onopen()
+    await store.refreshThreadList()
+    const oldList = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
+    const fresh = { ...thread, name: 'After reconnect' }
+    let signal: AbortSignal | undefined
+    api.listThreads = async (_workspace, _cursor, _archived, requestSignal) => {
+      if (signal) return { data: [fresh], nextCursor: null }
+      signal = requestSignal
+      return oldList.promise
+    }
+    const pending = store.refreshThreadList()
+    stream.onerror()
+    jest.advanceTimersByTime(3_000)
+    streams[1]!.onopen()
+    await store.refreshThreadList()
+    expect(signal?.aborted).toBe(true)
+    expect(store.threads).toEqual([fresh])
+    oldList.resolve({ data: [], nextCursor: null })
+    await pending
+    expect(store.threads).toEqual([fresh])
+  } finally {
+    jest.useRealTimers()
   }
-  const pending = store.refreshThreadList()
-  stream.onerror()
-  stream.onopen()
-  await Bun.sleep(0)
-  expect(signal?.aborted).toBe(true)
-  expect(store.threads).toEqual([fresh])
-  oldList.resolve({ data: [], nextCursor: null })
-  await pending
-  expect(store.threads).toEqual([fresh])
 })
 
-test('replaces permanently closed event streams until the server recovers', async () => {
+test('a stalled event connection has one recovery attempt and keeps the HTTP data', async () => {
   jest.useFakeTimers()
   try {
     const { store, streams } = await openInbox(async () => history(1, 0, null))
-    const first = streams[0]!
-    first.onopen()
-    first.onerror()
-    jest.advanceTimersByTime(3_000)
+    jest.advanceTimersByTime(5_000)
     expect(streams).toHaveLength(1)
+    expect(streams[0]!.readyState).toBe(streams[0]!.CLOSED)
+    expect(store.connection).toBe('offline')
+    expect(store.threadHistoryPhase).toBe('ready')
 
-    first.close()
-    first.onerror()
-    first.onerror()
     jest.advanceTimersByTime(3_000)
     expect(streams).toHaveLength(2)
+    streams[1]!.onopen()
+    streams[1]!.onerror()
+    jest.advanceTimersByTime(60_000)
+    expect(streams).toHaveLength(2)
     expect(store.connection).toBe('offline')
-
-    const second = streams[1]!
-    second.close()
-    second.onerror()
-    jest.advanceTimersByTime(3_000)
-    expect(streams).toHaveLength(3)
-
-    const fresh = { ...thread, name: 'After restart' }
-    api.listThreads = async () => ({ data: [fresh], nextCursor: null })
-    api.getThreadHistory = async () => ({ ...history(1, 1, null), thread: fresh })
-    const third = streams[2]!
-    third.onopen()
-    const refreshed = Bun.sleep(0)
-    jest.advanceTimersByTime(1)
-    await refreshed
-    expect(store.connection).toBe('online')
-    expect(store.threads).toEqual([fresh])
-    expect(store.threadTitle).toBe(fresh.name)
-
-    third.close()
-    third.onerror()
-    store.stop()
-    jest.advanceTimersByTime(3_000)
-    expect(streams).toHaveLength(3)
   } finally {
     jest.useRealTimers()
   }
@@ -825,7 +902,7 @@ test('sending applies remote downgrades and requires a local selection for full 
   const restoreStorage = mockStorage(stored, () => blockWrites)
   Object.defineProperty(globalThis, 'window', { configurable: true, value: browser })
   try {
-    const { store } = await openInbox(async () => history(1, 0, null))
+    const { store } = await openConnectedInbox(async () => history(1, 0, null))
     const key = storageKeys.approvalMode(workspace.id)
     const requests: unknown[] = []
     api.sendMessage = async (_workspace, _text, _id, _files, options) => {
@@ -876,7 +953,7 @@ test('sending applies remote downgrades and requires a local selection for full 
 })
 
 test('an unconfirmed draft checks the original receipt on retry instead of sending again', async () => {
-  const { store } = await openInbox(async () => history(1, 0, null))
+  const { store } = await openConnectedInbox(async () => history(1, 0, null))
   const receipts: string[] = []
   const lookups: string[] = []
   api.sendMessage = async (_workspace, text, _id, _files, _options, receipt) => {
@@ -946,7 +1023,7 @@ test('a failed send restores its draft even after navigating to a different draf
     expect(generation).toEqual({ model: 'second', effort: 'high', approvalPolicy: 'on-request' })
     return sent.promise
   }
-  const { store, router } = await openInbox(async () => history(1, 0, null))
+  const { store, router } = await openConnectedInbox(async () => history(1, 0, null))
   const attachment = new File(['sample'], 'sample.txt')
   store.draftGeneration = { model: 'second', effort: 'high' }
   store.draft = '  first draft  '

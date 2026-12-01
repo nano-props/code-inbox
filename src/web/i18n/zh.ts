@@ -15,7 +15,9 @@ export const zh = {
   mono: 'Mono',
   connecting: '正在连接…',
   connected: '已连接',
-  reconnecting: '正在重新连接…',
+  liveDisconnected: '实时更新已断开',
+  refreshToSend: '实时更新已断开。刷新页面后可继续发送。',
+  draftLostOnRefresh: '刷新会清空当前草稿和附件。',
   retry: '重试',
   signIn: '登录',
   signingIn: '正在登录…',
@@ -191,4 +193,5 @@ export const zh = {
   threadChanging: '此线程正在更新',
   approvalResolved: '此审批请求已处理',
   networkError: '无法连接到服务器',
+  requestTimedOut: '服务器响应超时',
 } satisfies Record<MessageKey, string>

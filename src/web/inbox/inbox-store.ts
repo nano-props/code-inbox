@@ -39,6 +39,8 @@ const emptyDraft: Draft = { text: '', files: [] }
 const defaultGeneration: Readonly<GenerationOptions> = {}
 const emptyLive: LiveThread = { approvals: [], revision: 0 }
 const eventRetryDelay = 3_000
+const eventConnectTimeout = 5_000
+const stableEventConnection = 15_000
 
 function newMessageReceipt() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('')
@@ -56,6 +58,7 @@ export const useInbox = defineStore('inbox', () => {
   const workspaceApprovalModes = shallowReactive(new Map<string, { mode: ApprovalMode; saved: string | null }>())
   const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value)?.mode ?? 'on-request')
   let currentCatalog: WorkspaceCatalog | undefined
+  let catalogRead: AbortController | undefined
   const catalogPhase = ref<LoadPhase>('idle')
   const catalogError = shallowRef<Error | null>(null)
   const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
@@ -63,7 +66,8 @@ export const useInbox = defineStore('inbox', () => {
   let stopRoute: (() => void) | undefined
   const threads = ref<Thread[]>([])
   const threadsPhase = ref<LoadPhase>('idle')
-  const threadsError = shallowRef<Error | null>(null)
+  const listFailure = shallowRef<{ error: Error; append: boolean }>()
+  const threadsError = computed(() => listFailure.value?.error ?? null)
   const loadingMoreThreads = ref(false)
   const listView = ref<ThreadList>('active')
   const showArchived = computed(() => listView.value === 'archived')
@@ -96,12 +100,14 @@ export const useInbox = defineStore('inbox', () => {
   })
   const navigation = ref(0)
   const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
+  const awaitingLiveSync = ref(false)
   const error = ref<Error | null>(null)
   const threadHistoryPhase = ref<LoadPhase>('idle')
   const threadHistoryError = shallowRef<Error | null>(null)
   const loadingThreadHistory = computed(() => threadHistoryPhase.value === 'loading')
   const loadingEarlierTurns = ref(false)
   let events: EventSource | undefined
+  let eventConnectTimer: ReturnType<typeof setTimeout> | undefined
   let eventRetry: ReturnType<typeof setTimeout> | undefined
   let eventCatalogRead: AbortController | undefined
   let listJob: Promise<void> | undefined
@@ -114,13 +120,15 @@ export const useInbox = defineStore('inbox', () => {
   const threadPlacements = new Map<string, Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>()
   let lifecycle = 0
   let streamGeneration = 0
-  let resyncLive = false
   let evictedLive: LiveThread | undefined
 
   const active = computed(() => live.value.turn?.status === 'inProgress')
-  const canSend = computed(() => Boolean(activeWorkspaceId.value && !showArchived.value && !submission.value
-    && !active.value && (!selectedThreadId.value || threadHistoryPhase.value === 'ready')
-    && (draft.value.trim() || draftFiles.value.length)))
+  const canSend = computed(() => Boolean(
+    connection.value === 'online' && activeWorkspaceId.value && !showArchived.value
+    && !submission.value && !active.value && !awaitingLiveSync.value
+    && (!selectedThreadId.value || threadHistoryPhase.value === 'ready')
+    && (draft.value.trim() || draftFiles.value.length),
+  ))
   const allTurns = computed(() => {
     const turn = live.value.turn
     if (!turn) return turns.value
@@ -174,13 +182,13 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function acceptLive(state: LiveThread, { rememberPrevious = true, fromSync = false } = {}) {
-    if (state.revision < live.value.revision && !(fromSync && resyncLive)) return
-    if (fromSync) resyncLive = false
+    if (state.revision < live.value.revision && !(fromSync && awaitingLiveSync.value)) return
     const previous = live.value.turn
     if (rememberPrevious && previous && previous.status !== 'inProgress' && state.turn && previous.id !== state.turn.id) {
       history.value = { ...history.value, turns: byId([...turns.value, previous]) }
     }
     live.value = state
+    if (fromSync) awaitingLiveSync.value = false
   }
 
   function withThreadName(thread: Thread, since: number) {
@@ -207,7 +215,7 @@ export const useInbox = defineStore('inbox', () => {
     const archived = showArchived.value
     const revisionAtStart = metadataRevision
     if (threadsPhase.value !== 'ready') threadsPhase.value = 'loading'
-    threadsError.value = null
+    listFailure.value = undefined
     listJob = (async () => {
       try {
         let cursor = append ? threadCursor.value : null
@@ -230,12 +238,9 @@ export const useInbox = defineStore('inbox', () => {
         threadsPhase.value = 'ready'
       } catch (cause) {
         if (signal.aborted) return
-        if (threadsPhase.value === 'loading') {
-          threadsPhase.value = 'error'
-          threadsError.value = asError(cause)
-        } else {
-          error.value = asError(cause)
-        }
+        pendingListRefresh = false
+        if (threadsPhase.value === 'loading') threadsPhase.value = 'error'
+        listFailure.value = { error: asError(cause), append }
       }
     })().finally(() => {
       if (signal.aborted) return
@@ -252,6 +257,12 @@ export const useInbox = defineStore('inbox', () => {
     return readList()
   }
 
+  function retryThreadList() {
+    const failure = listFailure.value
+    if (!failure) return
+    return failure.append ? loadMoreThreads() : refreshThreadList()
+  }
+
   function selectThread(id: string | null) {
     const attempt = submission.value
     const seed = id && !showArchived.value && attempt?.version === navigation.value
@@ -265,7 +276,7 @@ export const useInbox = defineStore('inbox', () => {
     selectedThread.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
     if (selectedThread.value) storeSelectedThread(activeWorkspaceId.value, listView.value, selectedThread.value.id)
     live.value = seedLive ?? emptyLive
-    resyncLive = false
+    awaitingLiveSync.value = false
     evictedLive = undefined
     history.value = { turns: [], nextCursor: null }
     error.value = null
@@ -353,7 +364,7 @@ export const useInbox = defineStore('inbox', () => {
     threads.value = []
     threadCursor.value = null
     threadsPhase.value = activeWorkspaceId.value ? 'loading' : 'idle'
-    threadsError.value = null
+    listFailure.value = undefined
     void refreshThreadList()
   }
 
@@ -617,7 +628,7 @@ export const useInbox = defineStore('inbox', () => {
       history.value = mergeLatest(
         history.value,
         { turns: result.turns.toReversed(), nextCursor: result.nextCursor },
-        !resyncLive && (live.value.revision > revision || live.value.revision > snapshot.revision),
+        !awaitingLiveSync.value && (live.value.revision > revision || live.value.revision > snapshot.revision),
       )
       selectedThread.value = withThreadName(result.thread, metadataAtStart)
       acceptLive(snapshot, { rememberPrevious: false, fromSync: true })
@@ -632,7 +643,7 @@ export const useInbox = defineStore('inbox', () => {
       if (loadingThreadHistory.value) {
         threadHistoryPhase.value = 'error'
         threadHistoryError.value = asError(cause)
-      } else if (evictedLive || resyncLive) {
+      } else if (evictedLive || awaitingLiveSync.value) {
         threadHistoryError.value = asError(cause)
       } else {
         error.value = asError(cause)
@@ -642,7 +653,7 @@ export const useInbox = defineStore('inbox', () => {
 
   function applyLiveSnapshot(threadId: string, snapshot: LiveThread) {
     const latestRevision = Math.max(live.value.revision, evictedLive?.revision ?? 0)
-    if (threadId !== selectedThreadId.value || (!resyncLive && snapshot.revision < latestRevision)) return
+    if (threadId !== selectedThreadId.value || (!awaitingLiveSync.value && snapshot.revision < latestRevision)) return
 
     const previous = live.value.turn
     // Keep the visible turn until history supplies its replacement.
@@ -662,6 +673,8 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function disconnectEvents() {
+    clearTimeout(eventConnectTimer)
+    eventConnectTimer = undefined
     clearTimeout(eventRetry)
     eventRetry = undefined
     cancelEventCatalogRead()
@@ -670,14 +683,37 @@ export const useInbox = defineStore('inbox', () => {
     stream?.close()
   }
 
-  function openEventStream(workspaceId: string) {
+  function openEventStream(workspaceId: string, canRetry = true) {
     const stream = api.subscribeToThreadEvents(workspaceId)
     events = stream
+    let openedAt: number | undefined
+
+    function fail() {
+      if (stream !== events) return
+      clearTimeout(eventConnectTimer)
+      eventConnectTimer = undefined
+      events = undefined
+      stream.close()
+      connection.value = 'offline'
+      // A connection that stayed up earns another recovery attempt.
+      if (canRetry || (openedAt !== undefined && Date.now() - openedAt >= stableEventConnection)) {
+        eventRetry = setTimeout(() => {
+          eventRetry = undefined
+          openEventStream(workspaceId, false)
+        }, eventRetryDelay)
+      }
+      checkEventWorkspace(workspaceId)
+    }
+
+    eventConnectTimer = setTimeout(fail, eventConnectTimeout)
     stream.onopen = () => {
       if (stream !== events) return
+      clearTimeout(eventConnectTimer)
+      eventConnectTimer = undefined
+      openedAt = Date.now()
       cancelEventCatalogRead()
       ++streamGeneration
-      resyncLive = true
+      awaitingLiveSync.value = Boolean(selectedThreadId.value)
       evictedLive = undefined
       resetThreadMutations()
       connection.value = 'online'
@@ -686,32 +722,7 @@ export const useInbox = defineStore('inbox', () => {
       void refreshThreadList()
       void refreshThreadHistory()
     }
-    stream.onerror = () => {
-      if (stream !== events) return
-      connection.value = 'offline'
-      // HTTP errors can close the EventSource permanently instead of starting a native retry.
-      if (stream.readyState === stream.CLOSED && eventRetry === undefined) {
-        eventRetry = setTimeout(() => {
-          eventRetry = undefined
-          openEventStream(workspaceId)
-        }, eventRetryDelay)
-      }
-      if (eventCatalogRead) return
-      const read = new AbortController()
-      eventCatalogRead = read
-      const previousCatalog = currentCatalog
-      void api.workspaces(read.signal).then(
-        (catalog) => {
-          if (read.signal.aborted || currentCatalog !== previousCatalog) return
-          if (catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
-          updateCatalog(catalog)
-          if (router) applyRoute(router.currentRoute.value)
-        },
-        () => {},
-      ).finally(() => {
-        if (eventCatalogRead === read) eventCatalogRead = undefined
-      })
-    }
+    stream.onerror = fail
     stream.onmessage = (event) => {
       if (stream !== events) return
       const update = JSON.parse(event.data) as ThreadEvent
@@ -728,6 +739,24 @@ export const useInbox = defineStore('inbox', () => {
           break
       }
     }
+  }
+
+  function checkEventWorkspace(workspaceId: string) {
+    if (eventCatalogRead) return
+    const read = new AbortController()
+    eventCatalogRead = read
+    const previousCatalog = currentCatalog
+    void api.workspaces(read.signal).then(
+      (catalog) => {
+        if (read.signal.aborted || currentCatalog !== previousCatalog) return
+        if (catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
+        updateCatalog(catalog)
+        if (router) applyRoute(router.currentRoute.value)
+      },
+      () => {},
+    ).finally(() => {
+      if (eventCatalogRead === read) eventCatalogRead = undefined
+    })
   }
 
   function resetThreadMutations() {
@@ -814,10 +843,12 @@ export const useInbox = defineStore('inbox', () => {
     const appRouter = router
     if (!appRouter || catalogPhase.value === 'loading' || catalogPhase.value === 'ready') return
     const run = lifecycle
+    const read = new AbortController()
+    catalogRead = read
     catalogPhase.value = 'loading'
     catalogError.value = null
     try {
-      const catalog = await api.workspaces()
+      const catalog = await api.workspaces(read.signal)
       if (run !== lifecycle) return
       updateCatalog(catalog)
       const route = appRouter.currentRoute.value
@@ -829,12 +860,16 @@ export const useInbox = defineStore('inbox', () => {
       if (run !== lifecycle) return
       catalogError.value = asError(cause)
       catalogPhase.value = 'error'
+    } finally {
+      if (catalogRead === read) catalogRead = undefined
     }
   }
 
   function stop() {
     ++lifecycle
     ++navigation.value
+    catalogRead?.abort()
+    catalogRead = undefined
     disconnectEvents()
     cancelListReads()
     cancelHistoryRead()
@@ -851,13 +886,13 @@ export const useInbox = defineStore('inbox', () => {
     workspaces.value = []
     threads.value = []
     threadsPhase.value = 'idle'
-    threadsError.value = null
+    listFailure.value = undefined
     listView.value = 'active'
     selectedThreadId.value = null
     selectedThread.value = undefined
     history.value = { turns: [], nextCursor: null }
     live.value = emptyLive
-    resyncLive = false
+    awaitingLiveSync.value = false
     evictedLive = undefined
     drafts.clear()
     acceptedMessages.clear()
@@ -877,7 +912,6 @@ export const useInbox = defineStore('inbox', () => {
       return listJob.then(() => signal.aborted ? undefined : loadMoreThreads())
     }
     loadingMoreThreads.value = true
-    error.value = null
     return readList(true)
   }
 
@@ -931,6 +965,7 @@ export const useInbox = defineStore('inbox', () => {
     threadsPhase,
     threadsError,
     refreshThreadList,
+    retryThreadList,
     showArchived,
     setArchiveView,
     changeThread,
@@ -950,6 +985,7 @@ export const useInbox = defineStore('inbox', () => {
     canSend,
     navigation,
     connection,
+    awaitingLiveSync,
     error,
     loadingThreadHistory,
     loadingEarlierTurns,

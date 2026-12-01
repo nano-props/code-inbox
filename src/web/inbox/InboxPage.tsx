@@ -19,6 +19,7 @@ export const InboxPage = defineComponent({
     const mobileChat = computed(() => showsChat(router.currentRoute.value))
     const compactLayout = window.matchMedia('(max-width: 680px)')
     const compact = ref(compactLayout.matches)
+    const chatVisible = computed(() => !compact.value || mobileChat.value)
     const updateLayout = () => (compact.value = compactLayout.matches)
     const starting = computed(() => inbox.catalogPhase !== 'ready')
     const startupError = computed(() => session.error ?? inbox.catalogError)
@@ -46,7 +47,7 @@ export const InboxPage = defineComponent({
           sidebar: () => (
             <ThreadSidebar compact={compact.value} starting={starting.value}>
               {() => mobileListLoading.value && (
-                <LoadStatus error={startupError.value} retry={retryStartup} retryWhileLoading={session.phase === 'checking'} />
+                <LoadStatus error={startupError.value} retry={retryStartup} />
               )}
             </ThreadSidebar>
           ),
@@ -56,11 +57,10 @@ export const InboxPage = defineComponent({
               <ChatTranscript
                 starting={starting.value}
                 startupError={startupError.value}
-                retryStartup={compact.value && !mobileChat.value ? undefined : retryStartup}
-                checkingSession={session.phase === 'checking'}
+                retryStartup={chatVisible.value ? retryStartup : undefined}
                 openingThread={typeof router.currentRoute.value.params.threadId === 'string'}
               />
-              {!starting.value && <ChatComposer />}
+              {!starting.value && <ChatComposer chatVisible={chatVisible.value} />}
             </>
           ),
         }}

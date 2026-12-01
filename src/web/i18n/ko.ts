@@ -15,7 +15,9 @@ export const ko = {
   mono: '모노',
   connecting: '연결 중…',
   connected: '연결됨',
-  reconnecting: '다시 연결 중…',
+  liveDisconnected: '실시간 업데이트 연결이 끊겼습니다',
+  refreshToSend: '실시간 업데이트 연결이 끊겼습니다. 메시지를 보내려면 페이지를 새로고침하세요.',
+  draftLostOnRefresh: '새로고침하면 작성 중인 내용과 첨부 파일이 지워집니다.',
   retry: '다시 시도',
   signIn: '로그인',
   signingIn: '로그인 중…',
@@ -191,4 +193,5 @@ export const ko = {
   threadChanging: '이 스레드는 업데이트 중입니다',
   approvalResolved: '이미 처리된 승인 요청입니다',
   networkError: '서버에 연결할 수 없습니다',
+  requestTimedOut: '서버 응답 시간이 초과되었습니다',
 } satisfies Record<MessageKey, string>

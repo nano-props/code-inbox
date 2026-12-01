@@ -1,5 +1,5 @@
 import { displayError, languages, t } from '#/web/i18n/index.ts'
-import { defineComponent, ref, watch } from 'vue'
+import { defineComponent, onScopeDispose, ref, watch } from 'vue'
 import { Check, ChevronDown, LogOut, Settings, X } from '@lucide/vue'
 import {
   DialogClose,
@@ -78,19 +78,28 @@ export const SettingsDialog = defineComponent({
     const preferences = usePreferences()
     const open = ref(false)
     const version = ref<string | null>()
+    const loadingVersion = ref(false)
+    const versionScope = new AbortController()
 
-    watch(open, async (isOpen, _, onCleanup) => {
-      if (!isOpen) return
-      version.value = undefined
-      const controller = new AbortController()
-      onCleanup(() => controller.abort())
+    onScopeDispose(() => versionScope.abort())
+
+    async function loadVersion() {
+      if (loadingVersion.value || session.phase !== 'ready') return
+      loadingVersion.value = true
       try {
-        const build = await api.version(controller.signal)
-        if (!controller.signal.aborted) version.value = formatBuildInfo(build)
+        const signal = AbortSignal.any([versionScope.signal, AbortSignal.timeout(3_000)])
+        const build = await api.version(signal)
+        if (!versionScope.signal.aborted) version.value = formatBuildInfo(build)
       } catch {
-        if (!controller.signal.aborted) version.value = null
+        if (!versionScope.signal.aborted) version.value = null
+      } finally {
+        loadingVersion.value = false
       }
-    })
+    }
+
+    watch(() => session.phase, (phase) => {
+      if (phase === 'ready' && version.value === undefined) void loadVersion()
+    }, { immediate: true })
 
     return () => (
       <DialogRoot open={open.value} onUpdate:open={(value) => { open.value = value }}>
@@ -133,11 +142,23 @@ export const SettingsDialog = defineComponent({
               />
               <div class="settings-row">
                 <span>{t('version')}</span>
-                <span class="text-muted text-end" role="status">
-                  {version.value === undefined ? t('loading')
-                    : version.value === null ? t('versionUnavailable')
-                    : <code>{version.value}</code>}
-                </span>
+                <div class="flex items-center gap-2 text-end">
+                  <span class="text-muted" role="status">
+                    {version.value === null
+                      ? loadingVersion.value ? t('loading') : t('versionUnavailable')
+                      : version.value && <code>{version.value}</code>}
+                  </span>
+                  {version.value === null && (
+                    <button
+                      class="quiet-button shrink-0"
+                      type="button"
+                      aria-disabled={loadingVersion.value}
+                      onClick={() => { if (open.value) void loadVersion() }}
+                    >
+                      {t('retry')}
+                    </button>
+                  )}
+                </div>
               </div>
               {session.phase === 'ready' && (
                 <div class="settings-row flex-col items-stretch justify-center">

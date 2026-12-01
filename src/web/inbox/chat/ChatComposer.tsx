@@ -11,9 +11,16 @@ import { useComposerShortcuts } from '#/web/inbox/chat/useComposerShortcuts.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
-  setup() {
+  props: { chatVisible: Boolean },
+  setup(props) {
     const inbox = useInbox()
     const shortcuts = useComposerShortcuts(inbox)
+    const showForm = computed(() => props.chatVisible && Boolean(inbox.activeWorkspaceId) && !inbox.showArchived)
+    const connectionNotice = computed(() => {
+      if (inbox.connection === 'offline') return t('refreshToSend')
+      if (inbox.connection === 'connecting') return t('connecting')
+      if (inbox.awaitingLiveSync && !inbox.threadHistoryError) return t('loadingThread')
+    })
     const composer = ref<HTMLTextAreaElement>()
     const composerContent = ref<HTMLElement>()
     const picker = ref<HTMLInputElement>()
@@ -77,12 +84,11 @@ export const ChatComposer = defineComponent({
             )}
           </ScrollArea>
         )}
-        <form
+        {showForm.value && <form
           class={[
             'composer relative flex flex-col gap-[0.35rem] rounded-panel bg-overlay p-[0.42rem] shadow-inbox-md',
             'border border-[color:color-mix(in_srgb,var(--border)_70%,transparent)]',
           ]}
-          v-show={Boolean(inbox.activeWorkspaceId) && !inbox.showArchived}
           onDragenter={previewFileDrag}
           onDragover={previewFileDrag}
           onDragleave={(event) => {
@@ -146,6 +152,12 @@ export const ChatComposer = defineComponent({
               }} />
             </>
           )} />
+          {connectionNotice.value && (
+            <p class="px-[0.4rem] text-inbox-sm text-muted" role="status">
+              {connectionNotice.value}
+              {inbox.connection === 'offline' && (inbox.draft || inbox.draftFiles.length > 0) && <> {t('draftLostOnRefresh')}</>}
+            </p>
+          )}
           <div class="flex flex-wrap items-center gap-[0.35rem]">
             <button
               type="button"
@@ -183,7 +195,7 @@ export const ChatComposer = defineComponent({
               )}
             </div>
           </div>
-        </form>
+        </form>}
       </div>
     )
   },

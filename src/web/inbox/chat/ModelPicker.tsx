@@ -25,6 +25,7 @@ const effortLabel = (effort: string) => effort === 'xhigh' ? 'XHigh' : effort.ch
 export const ModelPicker = defineComponent({
   setup() {
     const inbox = useInbox()
+    const open = ref(false)
     const catalog = shallowRef<ModelCatalog>()
     const loading = ref(false)
     const failed = ref(false)
@@ -57,11 +58,17 @@ export const ModelPicker = defineComponent({
       : t('nextMessageModel', { model: label.value }),
     )
 
-    watch([() => inbox.activeWorkspaceId, provider, retry], async ([workspace, modelProvider], _, onCleanup) => {
-      catalog.value = undefined
+    watch(() => inbox.navigation, () => { open.value = false }, { flush: 'sync' })
+
+    watch([() => inbox.activeWorkspaceId, provider, open, retry], async ([workspace, modelProvider, isOpen, attempt], [previousWorkspace, previousProvider, , previousAttempt], onCleanup) => {
+      loading.value = false
+      if (workspace !== previousWorkspace || modelProvider !== previousProvider) {
+        catalog.value = undefined
+        failed.value = false
+      }
+      if (!isOpen || !workspace || catalog.value || (failed.value && attempt === previousAttempt)) return
       failed.value = false
-      loading.value = Boolean(workspace)
-      if (!workspace) return
+      loading.value = true
       const controller = new AbortController()
       onCleanup(() => controller.abort())
       try {
@@ -72,7 +79,7 @@ export const ModelPicker = defineComponent({
       } finally {
         if (!controller.signal.aborted) loading.value = false
       }
-    }, { immediate: true })
+    })
 
     function selectModel(value: unknown) {
       if (value === selectedOption.value) return
@@ -97,7 +104,7 @@ export const ModelPicker = defineComponent({
     }
 
     return () => (
-      <DropdownMenuRoot>
+      <DropdownMenuRoot open={open.value} onUpdate:open={(value) => { open.value = value }}>
         <DropdownMenuTrigger asChild>
           <button
             class="composer-option-trigger min-w-[min(7rem,100%)] max-w-[min(18rem,100%)] compact:min-w-[min(7rem,70%)] compact:max-w-full compact:flex-[1_1_min(7rem,70%)]"

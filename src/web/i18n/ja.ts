@@ -15,7 +15,9 @@ export const ja = {
   mono: 'モノクロ',
   connecting: '接続中…',
   connected: '接続済み',
-  reconnecting: '再接続中…',
+  liveDisconnected: 'リアルタイム更新の接続が切れました',
+  refreshToSend: 'リアルタイム更新の接続が切れました。メッセージを送信するにはページを再読み込みしてください。',
+  draftLostOnRefresh: '再読み込みすると下書きと添付ファイルが消去されます。',
   retry: '再試行',
   signIn: 'ログイン',
   signingIn: 'ログイン中…',
@@ -191,4 +193,5 @@ export const ja = {
   threadChanging: 'このスレッドは更新中です',
   approvalResolved: 'この承認リクエストは処理済みです',
   networkError: 'サーバーに接続できません',
+  requestTimedOut: 'サーバーの応答がタイムアウトしました',
 } satisfies Record<MessageKey, string>

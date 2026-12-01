@@ -7,7 +7,7 @@ import inboxIcon from '#/web/inbox-icon.svg?no-inline'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
 import { AttachmentChips } from '#/web/inbox/chat/AttachmentChips.tsx'
 import { LoadStatus } from '#/web/components/LoadStatus.tsx'
-import { MessageBody, prepareReplies, repliesReady } from '#/web/inbox/chat/MessageBody.tsx'
+import { MessageBody } from '#/web/inbox/chat/MessageBody.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { TurnProgress } from '#/web/inbox/chat/TurnProgress.tsx'
 
@@ -40,7 +40,6 @@ export const ChatTranscript = defineComponent({
     starting: Boolean,
     startupError: { type: Error as PropType<Error | null>, default: null },
     retryStartup: Function as PropType<() => unknown>,
-    checkingSession: Boolean,
     openingThread: Boolean,
   },
   setup(props) {
@@ -74,9 +73,8 @@ export const ChatTranscript = defineComponent({
       { flush: 'post' },
     )
     watch(
-      [() => inbox.selectedThreadId, () => inbox.outgoingMessage?.message],
-      ([id, message]) => {
-        if (id || message) prepareReplies()
+      () => inbox.outgoingMessage?.message,
+      (message) => {
         if (message && inbox.outgoingMessage?.sending) followBottom()
       },
       { immediate: true, flush: 'post' },
@@ -151,14 +149,10 @@ export const ChatTranscript = defineComponent({
       const outgoing = inbox.outgoingMessage
       const outgoingBubble = outgoing && renderMessage(outgoing.message, outgoing.sending)
       const hasMessage = (message: Message) => Boolean(message.text || message.attachments?.length)
-      const preparingReply = !repliesReady.value && inbox.allTurns.some((turn) =>
-        turn.messages.some((message) => message.role === 'assistant' && hasMessage(message)),
-      )
-      const visibleMessage = (message: Message) => hasMessage(message) && (message.role === 'user' || repliesReady.value)
       const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
-        turn.activity || turn.error || turn.messages.some(visibleMessage),
+        turn.activity || turn.error || turn.messages.some(hasMessage),
       )
-      const initialLoad = props.starting || (!hasContent && (inbox.loadingThreadHistory || preparingReply))
+      const initialLoad = props.starting || (!hasContent && inbox.loadingThreadHistory)
       const loadError = props.startupError ?? inbox.threadHistoryError
       return (
         <ScrollArea class="flex-1" renderViewport={({ viewport, content: registerContent }) => (
@@ -175,7 +169,6 @@ export const ChatTranscript = defineComponent({
                   label={props.openingThread ? 'loadingThread' : 'loading'}
                   error={loadError}
                   retry={props.starting ? props.retryStartup : inbox.refreshThreadHistory}
-                  retryWhileLoading={props.checkingSession}
                 />
               )}
               {inbox.turnCursor && (
@@ -203,7 +196,7 @@ export const ChatTranscript = defineComponent({
               <div class="mx-auto grid w-full max-w-[53rem] gap-4" ref={messageList}>
                 {inbox.allTurns.map((turn) => {
                   const isLive = turn.id === liveTurn?.id
-                  const messages = turn.messages.filter(visibleMessage)
+                  const messages = turn.messages.filter(hasMessage)
                   const assistant = messages.findIndex((message) => message.role === 'assistant')
                   const inTurn = outgoing?.turnId === turn.id
                   const boundary = assistant === -1 ? messages.length : assistant
@@ -223,7 +216,6 @@ export const ChatTranscript = defineComponent({
                   )
                 })}
                 {!outgoing?.turnId && outgoingBubble}
-                {preparingReply && hasContent && !inbox.active && <LoadStatus />}
               </div>
             </div>
           </div>

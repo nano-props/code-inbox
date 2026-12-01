@@ -122,7 +122,7 @@ function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
   const active = turn.status === 'inProgress'
   const { items = [], plan } = turn.activity ?? {}
   const hasDetails = Boolean(items.length || plan?.steps.length || plan?.explanation)
-  const status = active ? t(awaitingApproval ? 'activityAwaitingApproval' : offline ? 'reconnecting' : 'working') : t('activityLog')
+  const status = active ? t(awaitingApproval ? 'activityAwaitingApproval' : offline ? 'liveDisconnected' : 'working') : t('activityLog')
   const latest = items.at(-1)
   const activeStep = plan?.steps.find((step) => step.status === 'inProgress')
   const preview = latest?.kind === 'summary'

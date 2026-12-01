@@ -120,16 +120,8 @@ button:disabled,
   padding: 0.45rem 0.5rem;
 }
 .load-status.loading {
-  position: relative;
   visibility: hidden;
   animation: reveal-loading 1ms 180ms forwards;
-}
-.load-status.loading > button {
-  position: absolute;
-  inset-block-start: 100%;
-  inset-inline: 0;
-  margin: auto;
-  inline-size: max-content;
 }
 @keyframes reveal-loading {
   to { visibility: visible; }

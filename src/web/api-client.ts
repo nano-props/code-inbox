@@ -13,9 +13,10 @@ export const unauthorizedEvent = 'code-inbox:unauthorized'
 async function request<T>(
   path: string,
   body?: object,
-  { signal, trackMessage, parse = (response) => response.json() }: {
+  { signal, trackMessage, notifyUnauthorized = true, parse = (response) => response.json() }: {
     signal?: AbortSignal
     trackMessage?: boolean
+    notifyUnauthorized?: boolean
     parse?: (response: Response) => Promise<T>
   } = {},
 ): Promise<T> {
@@ -34,7 +35,7 @@ async function request<T>(
     throw new AppError(trackMessage ? 'messageDeliveryUnknown' : 'networkError')
   })
   if (!response.ok) {
-    if (response.status === 401 && path !== sessionPath && !path.startsWith(sessionPath + '/')) {
+    if (!signal?.aborted && notifyUnauthorized && response.status === 401 && path !== sessionPath && !path.startsWith(sessionPath + '/')) {
       window.dispatchEvent(new Event(unauthorizedEvent))
     }
     const payload = await response.json().catch(() => null)
@@ -51,6 +52,17 @@ async function request<T>(
     if (trackMessage) throw new AppError('messageDeliveryUnknown')
     throw cause
   })
+}
+
+async function read<T>(path: string, signal?: AbortSignal, timeout = 8_000): Promise<T> {
+  const deadline = AbortSignal.timeout(timeout)
+  const readSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
+  try {
+    return await request<T>(path, undefined, { signal: readSignal })
+  } catch (cause) {
+    if (readSignal.aborted && readSignal.reason === deadline.reason) throw new AppError('requestTimedOut')
+    throw cause
+  }
 }
 
 function fileReadSignal(signal: AbortSignal) {
@@ -70,11 +82,11 @@ function messageRequest(path: string, workspace: string, body?: object) {
 }
 
 export const api = {
-  getSession: (signal: AbortSignal) => request<SessionStatus>(sessionPath, undefined, { signal }),
+  getSession: (signal: AbortSignal) => read<SessionStatus>(sessionPath, signal, 3_000),
   signIn: (password: string) => request<SessionStatus>(sessionPath + '/login', { password }),
   signOut: () => request<SessionStatus>(sessionPath + '/logout', {}),
-  version: (signal: AbortSignal) => request<BuildInfo>('/version', undefined, { signal }),
-  workspaces: (signal?: AbortSignal) => request<WorkspaceCatalog>('/workspaces', undefined, { signal }),
+  version: (signal: AbortSignal) => request<BuildInfo>('/version', undefined, { signal, notifyUnauthorized: false }),
+  workspaces: (signal?: AbortSignal) => read<WorkspaceCatalog>('/workspaces', signal, 3_000),
   addWorkspace: (path: string) => request<Workspace & WorkspaceCatalog>('/workspaces', { path }),
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
   moveWorkspace: (id: string, edge: WorkspaceOrderEdge) =>
@@ -100,13 +112,13 @@ export const api = {
   models: (workspace: string, provider?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ workspace })
     if (provider) params.set('provider', provider)
-    return request<ModelCatalog>('/models?' + params, undefined, { signal })
+    return read<ModelCatalog>('/models?' + params, signal)
   },
   subscribeToThreadEvents: (workspace: string) => new EventSource('/api' + inWorkspace(threadEventsPath, workspace)),
   listThreads: (workspace: string, cursor?: string, archived = false, signal?: AbortSignal) =>
-    request<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived), undefined, { signal }),
+    read<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived), signal),
   getThreadHistory: (workspace: string, id: string, cursor?: string, signal?: AbortSignal) =>
-    request<ThreadHistory>(inWorkspace(threadPath(id), workspace, cursor), undefined, { signal }),
+    read<ThreadHistory>(inWorkspace(threadPath(id), workspace, cursor), signal),
   sendMessage: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}, receipt?: string) => {
     if (!files.length) {
       return messageRequest('/messages', workspace, { text, threadId, ...options, receipt })

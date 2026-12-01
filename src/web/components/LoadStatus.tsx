@@ -9,7 +9,6 @@ export const LoadStatus = defineComponent({
     label: { type: String as PropType<MessageKey>, default: 'loading' },
     error: { type: Error as PropType<Error | null>, default: null },
     retry: Function as PropType<() => unknown>,
-    retryWhileLoading: Boolean,
   },
   setup: (props) => () => (
     <div class={[
@@ -19,7 +18,7 @@ export const LoadStatus = defineComponent({
       {props.error
         ? <p role="alert">{displayError(props.error)}</p>
         : <p role="status">{t(props.label)}</p>}
-      {props.retry && (props.error || props.retryWhileLoading) && (
+      {props.retry && props.error && (
         <button class="quiet-button" type="button" onClick={() => props.retry?.()}>
           <RotateCw size={15} aria-hidden="true" /> {t('retry')}
         </button>

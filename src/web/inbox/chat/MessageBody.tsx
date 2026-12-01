@@ -1,4 +1,4 @@
-import { computed, defineComponent, h, shallowRef } from 'vue'
+import { defineComponent, h, shallowRef } from 'vue'
 import type { Component } from 'vue'
 import type { Message } from '#/shared/threads.ts'
 
@@ -9,18 +9,20 @@ const PlainMessage = defineComponent({
 })
 
 const replyRenderer = shallowRef<Component>()
-export const repliesReady = computed(() => Boolean(replyRenderer.value))
 let loadingReplies: Promise<void> | undefined
 
-export function prepareReplies() {
+function prepareReplies() {
   loadingReplies ??= import('#/web/inbox/chat/MarkdownReply.tsx').then(
     (module) => { replyRenderer.value = module.default },
-    () => { replyRenderer.value = PlainMessage },
+    () => {},
   )
 }
 
 export function MessageBody({ message }: { message: Message }) {
-  if (message.role === 'user') return <PlainMessage text={message.text} />
-  const Reply = replyRenderer.value
-  return Reply ? h(Reply, { text: message.text, final: !message.streaming }) : null
+  if (message.role === 'assistant') {
+    prepareReplies()
+    const Reply = replyRenderer.value
+    if (Reply) return h(Reply, { text: message.text, final: !message.streaming })
+  }
+  return <PlainMessage text={message.text} />
 }

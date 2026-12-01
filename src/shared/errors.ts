@@ -33,6 +33,7 @@ export const appErrors = {
   threadChanging: 'This thread is already being updated',
   approvalResolved: 'This approval is no longer pending',
   networkError: 'Unable to connect to the server',
+  requestTimedOut: 'The server took too long to respond',
 }
 
 type AppErrorCode = keyof typeof appErrors

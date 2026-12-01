@@ -173,13 +173,13 @@ export const ThreadSidebar = defineComponent({
               </div>
             ))}
             {!props.compact && inbox.threadsPhase === 'loading' && !inbox.threads.length && <LoadStatus />}
-            {inbox.threadsPhase === 'error' && <LoadStatus error={inbox.threadsError} retry={inbox.refreshThreadList} />}
-            {inbox.threadsPhase === 'ready' && !visibleThreads.value.length && (
+            {inbox.threadsError && <LoadStatus error={inbox.threadsError} retry={inbox.retryThreadList} />}
+            {inbox.threadsPhase === 'ready' && !inbox.threadsError && !visibleThreads.value.length && (
               <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">
                 {t(filter.value ? 'noMatchingThreads' : inbox.showArchived ? 'noArchivedThreads' : 'noThreads')}
               </p>
             )}
-            {inbox.threadCursor && (
+            {inbox.threadCursor && !inbox.threadsError && (
               <button class="quiet-button m-[0.4rem]" disabled={inbox.loadingMoreThreads} onClick={() => void inbox.loadMoreThreads()}>
                 {t(inbox.loadingMoreThreads ? 'loading' : 'loadMore')} <ChevronDown size={15} />
               </button>
@@ -191,7 +191,7 @@ export const ThreadSidebar = defineComponent({
             {inbox.activeWorkspaceId && (
               <>
                 <span class={['ms-[0.1rem] me-[0.15rem] size-[0.45rem] flex-none rounded-[50%]', inbox.connection === 'online' ? 'bg-success-text' : 'bg-warning-text']} />
-                {{ online: t('connected'), offline: t('reconnecting'), connecting: t('connecting') }[inbox.connection]}
+                {{ online: t('connected'), offline: t('liveDisconnected'), connecting: t('connecting') }[inbox.connection]}
               </>
             )}
           </div>
