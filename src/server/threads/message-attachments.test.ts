@@ -19,22 +19,20 @@ test('reservations share the quota and retained files count after restart', asyn
   const first = store.prepare('附件 example', files)
   await expect(store.prepare('', files)).rejects.toMatchObject({ code: 'attachmentStorageFull', status: 507 })
   const prepared = await first
-  const input = prepared.input[0]
-  if (input.type !== 'text') throw new Error('Expected a text input')
-  expect(input.text_elements[0].placeholder).toBe('code-inbox:attachments:v1')
-  expect(readAttachmentText(input.text, input.text_elements)).toEqual({
+  expect(prepared.textElements[0].placeholder).toBe('code-inbox:attachments:v1')
+  expect(readAttachmentText(prepared.text, prepared.textElements)).toEqual({
     text: '附件 example', attachments: ['说明.txt'],
   })
-  expect(readAttachmentText(input.text, undefined)).toEqual({ text: input.text })
-  expect(messagePreview(input.text, directory)).toBe('附件 example')
-  expect(messagePreview(input.text.slice(0, -2), directory)).toBe('附件 example')
-  expect(messagePreview(input.text.slice('附件 example'.length).trimStart(), directory)).toBe('说明.txt')
+  expect(readAttachmentText(prepared.text, undefined)).toEqual({ text: prepared.text })
+  expect(messagePreview(prepared.text, directory)).toBe('附件 example')
+  expect(messagePreview(prepared.text.slice(0, -2), directory)).toBe('附件 example')
+  expect(messagePreview(prepared.text.slice('附件 example'.length).trimStart(), directory)).toBe('说明.txt')
 
   const reopened = await openAttachmentStore(directory, capacity)
   await expect(reopened.prepare('', files)).rejects.toMatchObject({ code: 'attachmentStorageFull' })
-  expect((await reopened.prepare('text only', [])).input).toEqual([
-    { type: 'text', text: 'text only', text_elements: [] },
-  ])
+  expect(await reopened.prepare('text only', [])).toEqual({
+    text: 'text only', textElements: [], imagePaths: [],
+  })
 
   await Promise.all([prepared.discard?.(), prepared.discard?.()])
   await store.prepare('', files)

@@ -3,7 +3,7 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { createSessionAuth } from '#/server/sessions/session-auth.ts'
 import { threadEventStream } from '#/server/threads/thread-event-stream.ts'
-import type { createThreadService } from '#/server/threads/thread-service.ts'
+import type { ThreadService } from '#/server/threads/thread-service.ts'
 import type { openWorkspaces } from '#/server/workspaces/registry.ts'
 import { messageAttachmentPath, messageResultHeader, threadEventsPath } from '#/shared/api-routes.ts'
 import { attachmentLimitError, maxAttachmentBatchBytes } from '#/shared/attachments.ts'
@@ -27,7 +27,7 @@ function messageReceiptId(value: unknown) {
 }
 
 export function threadRoutes(
-  threadService: ReturnType<typeof createThreadService>,
+  threadService: ThreadService,
   registry: Awaited<ReturnType<typeof openWorkspaces>>,
   sessionAuth: ReturnType<typeof createSessionAuth>,
   shutdownSignal: AbortSignal,

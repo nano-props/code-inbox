@@ -1,11 +1,11 @@
 import type { ThreadEvent } from '#/shared/threads.ts'
-import type { PendingThreadEvent, createThreadService } from '#/server/threads/thread-service.ts'
+import type { PendingThreadEvent, ThreadService } from '#/server/threads/thread-service.ts'
 
 const batchDelay = 80
 const heartbeatInterval = 15_000
 
 export function threadEventStream(
-  threadService: Pick<ReturnType<typeof createThreadService>, 'subscribe' | 'live'>,
+  threadService: Pick<ThreadService, 'subscribe' | 'live'>,
   workspace: string,
   signal: AbortSignal,
   isValid: () => boolean,

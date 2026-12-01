@@ -7,6 +7,7 @@ import { createSessionAuth } from '#/server/sessions/session-auth.ts'
 import { getBuildInfo } from '#/server/startup/build-info.ts'
 import { startCodex } from '#/server/threads/codex-client.ts'
 import { loadServerConfig } from '#/server/startup/config.ts'
+import { createCodexBackend } from '#/server/threads/codex-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import { loadLoginPassword } from '#/server/sessions/login-password.ts'
 import { openWorkspaces } from '#/server/workspaces/registry.ts'
@@ -21,7 +22,8 @@ export async function startServer() {
   const sessionAuth = createSessionAuth(password)
   const attachments = await openAttachmentStore(resolve(dataDir, 'uploads'), attachmentStorageBytes)
   const codex = startCodex(workspace)
-  const threadService = createThreadService(codex, attachments)
+  const backend = createCodexBackend(codex, attachments.directory)
+  const threadService = createThreadService(backend, attachments)
 
   const shutdown = new AbortController()
   let server: ReturnType<typeof serve> | undefined

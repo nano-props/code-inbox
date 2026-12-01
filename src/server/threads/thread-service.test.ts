@@ -6,6 +6,7 @@ import type { ActivityItem } from '#/shared/threads.ts'
 import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
 import { CodexRequestError } from '#/server/threads/codex-client.ts'
 import type { Codex } from '#/server/threads/codex-client.ts'
+import { createCodexBackend } from '#/server/threads/codex-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import type { PendingThreadEvent } from '#/server/threads/thread-service.ts'
 
@@ -13,22 +14,21 @@ const thread = { id: 'thread', cwd: '/workspace', preview: '', updatedAt: 0 }
 const turn = { id: 'turn', status: 'inProgress', items: [] }
 let temporary: string | undefined
 
-async function setup() {
+async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?: string; turnResponse?: object } = {}) {
   temporary = await mkdtemp(join(tmpdir(), 'inbox-thread-'))
   const storage = await openAttachmentStore(join(temporary, 'uploads'), 8192)
   const listeners: Codex['listeners'] = new Set()
-  const methods: string[] = []
   const requests: { method: string; params: object }[] = []
+  const replies: Parameters<Codex['reply']>[0][] = []
   let readError: Error | undefined
   let turnError: Error | undefined
   let turnStarted: (() => void) | undefined
   let lateRejection: ((error: CodexRequestError) => void) | undefined
   let sandbox = { type: 'workspaceWrite' }
-  const threadService = createThreadService({
+  const backend = createCodexBackend({
     listeners,
-    reply() {},
+    reply(packet) { replies.push(packet) },
     async request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void) {
-      methods.push(method)
       requests.push({ method, params })
       if (method === 'config/read') {
         return {
@@ -60,7 +60,7 @@ async function setup() {
       }
       if (method === 'thread/read' || method === 'thread/resume') {
         if (method === 'thread/read' && readError) throw readError
-        const id = 'threadId' in params ? params.threadId : thread.id
+        const id = readThreadId ?? ('threadId' in params ? params.threadId : thread.id)
         return { thread: { ...thread, id, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
       }
       if (method === 'thread/turns/list') {
@@ -77,19 +77,29 @@ async function setup() {
         turnStarted?.()
         if (turnError) throw turnError
         if ('sandboxPolicy' in params && params.sandboxPolicy) sandbox = params.sandboxPolicy as typeof sandbox
-        return { turn } as T
+        return turnResponse as T
       }
       throw new Error('Unexpected request ' + method)
     },
-  }, storage)
+  }, storage.directory)
+  const threadService = createThreadService(backend, storage)
+
+  function emit(packet: Parameters<Codex['reply']>[0]) {
+    for (const listener of listeners) listener(packet)
+  }
+
   return {
-    threadService, methods, requests,
+    threadService, requests, replies, emit,
+    requestMethods: () => requests.map(({ method }) => method),
     failRead: (error: Error) => { readError = error },
     failTurn: (error: Error | undefined) => { turnError = error },
     rejectLate: (error: CodexRequestError) => lateRejection?.(error),
     onTurnStart: (notify: () => void) => { turnStarted = notify },
-    emit(packet: Parameters<Codex['reply']>[0]) {
-      for (const listener of listeners) listener(packet)
+    expectUnmanaged(threadId: string) {
+      const id = 'unmanaged'
+      const replyCount = replies.length
+      emit({ id, method: 'item/commandExecution/requestApproval', params: { threadId, itemId: 'command' } })
+      expect(replies.slice(replyCount)).toMatchObject([{ id, error: { code: -32601 } }])
     },
   }
 }
@@ -107,6 +117,17 @@ test('history distinguishes unavailable threads from an App Server failure', asy
   const failure = new Error('Codex did not respond to thread/read')
   failRead(failure)
   await expect(threadService.getThreadHistory(thread.cwd, thread.id)).rejects.toBe(failure)
+})
+
+test('history and archive lookups use the requested ID when thread/read returns a canonical ID', async () => {
+  const { threadService, requests } = await setup({ readThreadId: thread.id })
+  const result = await threadService.getThreadHistory(thread.cwd, 'THREAD', 'older')
+  expect(result.thread.id).toBe(thread.id)
+  expect(requests).toEqual([
+    { method: 'thread/read', params: { threadId: 'THREAD' } },
+    { method: 'thread/turns/list', params: { threadId: 'THREAD', cursor: 'older', itemsView: 'full', sortDirection: 'desc', limit: 25 } },
+    { method: 'thread/list', params: { cwd: thread.cwd, includedThreadIds: ['THREAD'], modelProviders: [], archived: true, limit: 1 } },
+  ])
 })
 
 test('thread mutations notify only their workspace, including stored threads without a runtime', async () => {
@@ -141,17 +162,22 @@ test('a rename publishes once when Codex also reports the name change', async ()
 })
 
 test('approvals resolve once and only turn boundaries invalidate the thread list', async () => {
-  const { threadService, emit } = await setup()
+  const { threadService, emit, replies } = await setup()
   const updates: PendingThreadEvent[] = []
   threadService.subscribe(thread.cwd, (event) => updates.push(event))
   await threadService.sendMessage(thread.cwd, thread.id, 'hello')
   const params = { threadId: thread.id, itemId: 'command' }
+  emit({ id: 'unmanaged', method: 'item/commandExecution/requestApproval', params: { ...params, threadId: 'external' } })
   emit({ id: 1, method: 'item/commandExecution/requestApproval', params })
   threadService.decideApproval(thread.cwd, thread.id, '1', true)
   const resolved = threadService.live(thread.id)
   const eventCount = updates.length
   emit({ method: 'serverRequest/resolved', params: { threadId: thread.id, requestId: 1 } })
   expect(threadService.live(thread.id)).toBe(resolved)
+  expect(replies).toEqual([
+    { id: 'unmanaged', error: { code: -32601, message: 'This request is unavailable in code-inbox' } },
+    { id: 1, result: { decision: 'accept' } },
+  ])
   expect(updates).toHaveLength(eventCount)
   expect(updates.filter(({ type }) => type === 'threadListInvalidated')).toHaveLength(1)
 
@@ -175,7 +201,7 @@ test('model catalogs follow workspace configuration and include all picker-visib
 })
 
 test('only the latest 128 completed runtimes are kept and active approvals survive eviction', async () => {
-  const { threadService, emit } = await setup()
+  const { threadService, emit, expectUnmanaged } = await setup()
   const activeId = 'active'
   await threadService.sendMessage(thread.cwd, activeId, 'still running')
   emit({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: activeId, itemId: 'command' } })
@@ -187,7 +213,7 @@ test('only the latest 128 completed runtimes are kept and active approvals survi
   }
 
   expect(threadService.live('completed-0')).toEqual({ approvals: [], revision: 0 })
-  expect(threadService.workspaceFor('completed-0')).toBeUndefined()
+  expectUnmanaged('completed-0')
   expect(threadService.live('completed-1').turn?.status).toBe('completed')
   expect(threadService.live('completed-128').turn?.status).toBe('completed')
   expect(threadService.live(activeId).turn?.status).toBe('inProgress')
@@ -276,19 +302,38 @@ test('approvals retain command cwd and file scope even when the patch notificati
 })
 
 test('a rejection releases attachments, and a full quota rejects before starting another thread', async () => {
-  const { threadService, methods, failTurn } = await setup()
+  const { threadService, requestMethods, requests, failTurn, expectUnmanaged } = await setup()
   const files = [new File(['sample'], 'sample.txt')]
   failTurn(new CodexRequestError('Rejected'))
   await expect(threadService.sendMessage(thread.cwd, undefined, '', files)).rejects.toThrow('Rejected')
-  expect(threadService.workspaceFor(thread.id)).toBeUndefined()
+  expectUnmanaged(thread.id)
   failTurn(undefined)
   await threadService.sendMessage(thread.cwd, undefined, '', files)
   await expect(threadService.sendMessage(thread.cwd, undefined, '', files)).rejects.toMatchObject({ code: 'attachmentStorageFull' })
-  expect(methods).toEqual(['thread/start', 'turn/start', 'thread/start', 'turn/start'])
+  expect(requestMethods()).toEqual(['thread/start', 'turn/start', 'thread/start', 'turn/start'])
+  expect(requests.at(-1)?.params).toMatchObject({
+    input: [{
+      type: 'text', text: expect.stringContaining('"name":"sample.txt"'),
+      text_elements: [{ byteRange: { start: 0, end: expect.any(Number) }, placeholder: 'code-inbox:attachments:v1' }],
+    }],
+  })
+})
+
+test('image attachments include a local image input after the marked text', async () => {
+  const { threadService, requests } = await setup()
+  const bytes = Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=')
+  await threadService.sendMessage(thread.cwd, undefined, 'See image', [new File([bytes], 'sample.png')])
+  expect(requests.at(-1)).toMatchObject({
+    method: 'turn/start',
+    params: { input: [
+      { type: 'text', text: expect.stringContaining('"name":"sample.png"') },
+      { type: 'localImage', path: expect.stringMatching(/\/batch-[a-z\d]+\/1\.png$/i) },
+    ] },
+  })
 })
 
 test('a message receipt recovers a turn announced before a lost response and deduplicates concurrent sends', async () => {
-  const { threadService, methods, failTurn, onTurnStart, emit } = await setup()
+  const { threadService, requestMethods, failTurn, onTurnStart, emit } = await setup()
   failTurn(new Error('No RPC response'))
   onTurnStart(() => emit({
     method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } },
@@ -300,7 +345,7 @@ test('a message receipt recovers a turn announced before a lost response and ded
   expect(first.live.turnReceiptId).toBe('first-receipt')
   expect(duplicate).toEqual(first)
   expect(await threadService.messageReceipt(thread.cwd, 'first-receipt')).toEqual(first)
-  expect(methods).toEqual(['thread/start', 'turn/start'])
+  expect(requestMethods()).toEqual(['thread/start', 'turn/start'])
   emit({ method: 'turn/started', params: { threadId: thread.id, turn: { ...turn, id: 'another-turn' } } })
   const receipt = await threadService.messageReceipt(thread.cwd, 'first-receipt')
   expect(receipt.turnId).toBe(turn.id)
@@ -308,8 +353,22 @@ test('a message receipt recovers a turn announced before a lost response and ded
   expect(receipt.live.turnReceiptId).toBeUndefined()
 })
 
+test('an unreadable turn snapshot keeps its parsing error in the message receipt', async () => {
+  const { threadService } = await setup({ turnResponse: { turn: { id: turn.id } } })
+  await expect(threadService.sendMessage(thread.cwd, undefined, 'sample', [], {}, 'malformed')).rejects.toBeInstanceOf(TypeError)
+  await expect(threadService.messageReceipt(thread.cwd, 'malformed')).rejects.toBeInstanceOf(TypeError)
+})
+
+test('a live turn already received through notifications supplies the initial snapshot', async () => {
+  const { threadService, emit, onTurnStart } = await setup({ turnResponse: { turn: { id: turn.id } } })
+  onTurnStart(() => emit({ method: 'turn/started', params: { threadId: thread.id, turn } }))
+  const result = await threadService.sendMessage(thread.cwd, thread.id, 'sample', [], {}, 'live')
+  expect(result.turnId).toBe(turn.id)
+  expect(result.live.turn).toMatchObject({ id: turn.id, status: 'inProgress', messages: [] })
+})
+
 test('checking an unconfirmed or missing receipt never starts another turn', async () => {
-  const { threadService, methods, failTurn, emit } = await setup()
+  const { threadService, requestMethods, failTurn, emit } = await setup()
   failTurn(new Error('No RPC response'))
   await expect(threadService.sendMessage(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
     code: 'messageDeliveryUnknown',
@@ -320,24 +379,24 @@ test('checking an unconfirmed or missing receipt never starts another turn', asy
   await expect(threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'second')).rejects.toMatchObject({
     code: 'previousMessageUnconfirmed',
   })
-  expect(methods).toEqual(['thread/start', 'turn/start', 'thread/read'])
+  expect(requestMethods()).toEqual(['thread/start', 'turn/start', 'thread/read'])
   emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
   expect(await threadService.messageReceipt(thread.cwd, 'uncertain')).toMatchObject({ turnId: turn.id, live: { turn: { id: turn.id } } })
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
   failTurn(undefined)
   await threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'third')
-  expect(methods.slice(-3)).toEqual(['thread/read', 'thread/resume', 'turn/start'])
+  expect(requestMethods().slice(-3)).toEqual(['thread/read', 'thread/resume', 'turn/start'])
 })
 
 test('a late Codex rejection resolves the receipt and releases the thread', async () => {
-  const { threadService, failTurn, rejectLate } = await setup()
+  const { threadService, failTurn, rejectLate, expectUnmanaged } = await setup()
   failTurn(new Error('No RPC response'))
   await expect(threadService.sendMessage(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
     code: 'messageDeliveryUnknown',
   })
   rejectLate(new CodexRequestError('Rejected after the deadline'))
   await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).rejects.toThrow('Rejected after the deadline')
-  expect(threadService.workspaceFor(thread.id)).toBeUndefined()
+  expectUnmanaged(thread.id)
   failTurn(undefined)
   expect((await threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'new')).live.turn?.id).toBe(turn.id)
 })
@@ -346,6 +405,9 @@ test('progress streams official summary parts and tool status into the finished 
   const { threadService, emit } = await setup()
   await threadService.sendMessage(thread.cwd, undefined, 'sample')
   const turnParams = { threadId: thread.id, turnId: turn.id }
+  const beforeStalePlan = threadService.live(thread.id)
+  emit({ method: 'turn/plan/updated', params: { threadId: thread.id, turnId: 'previous-turn' } })
+  expect(threadService.live(thread.id)).toBe(beforeStalePlan)
   emit({ method: 'turn/plan/updated', params: {
     ...turnParams, plan: [{ step: 'Read the project', status: 'inProgress' }],
   } })

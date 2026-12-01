@@ -14,10 +14,13 @@ export interface TextElement {
   placeholder?: string | null
 }
 
-type MessageInput = { type: 'text'; text: string; text_elements: TextElement[] } | { type: 'localImage'; path: string }
+export interface MessageContent {
+  text: string
+  textElements: TextElement[]
+  imagePaths: string[]
+}
 
-interface PreparedMessage {
-  input: MessageInput[]
+interface PreparedMessage extends MessageContent {
   discard?: () => Promise<void>
 }
 
@@ -48,7 +51,7 @@ export async function openAttachmentStore(uploadDir: string, capacity: number) {
   }
 
   async function prepare(text: string, files: readonly File[]): Promise<PreparedMessage> {
-    if (!files.length) return { input: [{ type: 'text', text, text_elements: [] }] }
+    if (!files.length) return { text, textElements: [], imagePaths: [] }
 
     const cost = batchOverhead + files.reduce((total, file) => total + fileCost(file.size), 0)
     if (cost > capacity - used) throw new AppError('attachmentStorageFull', 507)
@@ -59,9 +62,9 @@ export async function openAttachmentStore(uploadDir: string, capacity: number) {
       await mkdir(uploadDir, { recursive: true, mode: 0o700 })
       const directory = await mkdtemp(join(uploadDir, 'batch-'))
       batchDir = directory
-      const input = await writeBatch(directory, text, files)
+      const message = await writeBatch(directory, text, files)
       let removal: Promise<void> | undefined
-      return { input, discard: () => removal ??= removeBatch(directory, cost) }
+      return { ...message, discard: () => removal ??= removeBatch(directory, cost) }
     } catch (error) {
       if (batchDir) await removeBatch(batchDir, cost).catch(() => {})
       else used -= cost
@@ -76,9 +79,9 @@ export async function openAttachmentStore(uploadDir: string, capacity: number) {
 
 export type AttachmentStore = Awaited<ReturnType<typeof openAttachmentStore>>
 
-async function writeBatch(directory: string, text: string, files: readonly File[]): Promise<MessageInput[]> {
+async function writeBatch(directory: string, text: string, files: readonly File[]): Promise<MessageContent> {
   const attachments: { name: string; path: string }[] = []
-  const images: MessageInput[] = []
+  const imagePaths: string[] = []
   for (const [index, file] of files.entries()) {
     const name = attachmentName(file.name)
     const bytes = Buffer.from(await file.arrayBuffer())
@@ -87,14 +90,14 @@ async function writeBatch(directory: string, text: string, files: readonly File[
     const path = join(directory, `${index + 1}${image ?? (/^\.[a-z\d]{1,12}$/i.test(extension) ? extension : '')}`)
     await writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
     attachments.push({ name, path })
-    if (image) images.push({ type: 'localImage', path })
+    if (image) imagePaths.push(path)
   }
   const message = text + attachmentMarker + JSON.stringify(attachments)
   const textElement = {
     byteRange: { start: Buffer.byteLength(text), end: Buffer.byteLength(message) },
     placeholder: attachmentPlaceholder,
   }
-  return [{ type: 'text', text: message, text_elements: [textElement] }, ...images]
+  return { text: message, textElements: [textElement], imagePaths }
 }
 
 function parseAttachments(json: string): { name: string; path: string }[] | undefined {

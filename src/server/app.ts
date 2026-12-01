@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import type { createSessionAuth } from '#/server/sessions/session-auth.ts'
-import type { createThreadService } from '#/server/threads/thread-service.ts'
+import type { ThreadService } from '#/server/threads/thread-service.ts'
 import { sessionRoutes } from '#/server/routes/sessions.ts'
 import { threadRoutes } from '#/server/routes/threads.ts'
 import { webRoutes } from '#/server/routes/web.ts'
@@ -14,7 +14,7 @@ import { AppError } from '#/shared/errors.ts'
 
 interface AppOptions {
   sessionAuth: ReturnType<typeof createSessionAuth>
-  threadService: ReturnType<typeof createThreadService>
+  threadService: ThreadService
   registry: Awaited<ReturnType<typeof openWorkspaces>>
   buildInfo: BuildInfo
   webRoot: string

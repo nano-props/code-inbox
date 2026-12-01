@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createApp } from '#/server/app.ts'
 import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
 import { createSessionAuth } from '#/server/sessions/session-auth.ts'
+import { createCodexBackend } from '#/server/threads/codex-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import { openWorkspaces } from '#/server/workspaces/registry.ts'
 import { messageResultHeader } from '#/shared/api-routes.ts'
@@ -16,7 +17,7 @@ test('mounted routes share the request guards and keep login and web pages publi
     const registry = await openWorkspaces(join(root, 'data'), root, false)
     const attachments = await openAttachmentStore(join(root, 'uploads'), 1024)
     const thread = { id: 'thread', cwd: root, preview: '', updatedAt: 0 }
-    const threadService = createThreadService({
+    const backend = createCodexBackend({
       listeners: new Set(),
       reply() {},
       async request<T>(method: string, params: object) {
@@ -27,7 +28,8 @@ test('mounted routes share the request guards and keep login and web pages publi
         if (method === 'thread/turns/list') return { data: [], nextCursor: null } as T
         throw new Error('Unexpected Codex request: ' + method)
       },
-    }, attachments)
+    }, attachments.directory)
+    const threadService = createThreadService(backend, attachments)
     const webRoot = join(root, 'web')
     await mkdir(join(webRoot, 'assets'), { recursive: true })
     await writeFile(join(webRoot, 'index.html'), '<title>Code Inbox</title>')
