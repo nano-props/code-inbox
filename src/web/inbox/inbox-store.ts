@@ -38,6 +38,7 @@ type LoadPhase = 'idle' | 'loading' | 'ready' | 'error'
 const emptyDraft: Draft = { text: '', files: [] }
 const defaultGeneration: Readonly<GenerationOptions> = {}
 const emptyLive: LiveThread = { approvals: [], revision: 0 }
+const eventRetryDelay = 3_000
 
 function newMessageReceipt() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('')
@@ -101,6 +102,8 @@ export const useInbox = defineStore('inbox', () => {
   const loadingThreadHistory = computed(() => threadHistoryPhase.value === 'loading')
   const loadingEarlierTurns = ref(false)
   let events: EventSource | undefined
+  let eventRetry: ReturnType<typeof setTimeout> | undefined
+  let eventCatalogRead: AbortController | undefined
   let listJob: Promise<void> | undefined
   let pendingListRefresh = false
   let pageCount = 1
@@ -372,7 +375,9 @@ export const useInbox = defineStore('inbox', () => {
     writeStorage(storageKeys.activeWorkspace, id || null)
     ++streamGeneration
     resetThreadMutations()
-    connect(id)
+    disconnectEvents()
+    connection.value = 'connecting'
+    if (id) openEventStream(id)
     resetList()
     selectThread(thread)
   }
@@ -638,16 +643,26 @@ export const useInbox = defineStore('inbox', () => {
     }
   }
 
-  function connect(workspaceId: string) {
-    events?.close()
+  function cancelEventCatalogRead() {
+    eventCatalogRead?.abort()
+    eventCatalogRead = undefined
+  }
+
+  function disconnectEvents() {
+    clearTimeout(eventRetry)
+    eventRetry = undefined
+    cancelEventCatalogRead()
+    const stream = events
     events = undefined
-    connection.value = 'connecting'
-    if (!workspaceId) return
-    let checkingCatalog = false
+    stream?.close()
+  }
+
+  function openEventStream(workspaceId: string) {
     const stream = api.subscribeToThreadEvents(workspaceId)
     events = stream
     stream.onopen = () => {
       if (stream !== events) return
+      cancelEventCatalogRead()
       ++streamGeneration
       resyncLive = true
       evictedLive = undefined
@@ -661,18 +676,28 @@ export const useInbox = defineStore('inbox', () => {
     stream.onerror = () => {
       if (stream !== events) return
       connection.value = 'offline'
-      if (checkingCatalog) return
-      checkingCatalog = true
+      // HTTP errors can close the EventSource permanently instead of starting a native retry.
+      if (stream.readyState === stream.CLOSED && eventRetry === undefined) {
+        eventRetry = setTimeout(() => {
+          eventRetry = undefined
+          openEventStream(workspaceId)
+        }, eventRetryDelay)
+      }
+      if (eventCatalogRead) return
+      const read = new AbortController()
+      eventCatalogRead = read
       const previousCatalog = currentCatalog
-      void api.workspaces().then(
+      void api.workspaces(read.signal).then(
         (catalog) => {
-          if (stream !== events || currentCatalog !== previousCatalog) return
+          if (read.signal.aborted || currentCatalog !== previousCatalog) return
           if (catalog.workspaces.some((workspace) => workspace.id === workspaceId)) return
           updateCatalog(catalog)
           if (router) applyRoute(router.currentRoute.value)
         },
         () => {},
-      ).finally(() => { checkingCatalog = false })
+      ).finally(() => {
+        if (eventCatalogRead === read) eventCatalogRead = undefined
+      })
     }
     stream.onmessage = (event) => {
       if (stream !== events) return
@@ -797,8 +822,7 @@ export const useInbox = defineStore('inbox', () => {
   function stop() {
     ++lifecycle
     ++navigation.value
-    events?.close()
-    events = undefined
+    disconnectEvents()
     cancelListReads()
     cancelHistoryRead()
     resetThreadMutations()

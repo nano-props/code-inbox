@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
@@ -26,20 +26,31 @@ function history(first: number, last: number, nextCursor: string | null, live: L
   }
 }
 
+function mockEventSource() {
+  return {
+    CLOSED: 2,
+    readyState: 0,
+    onopen: () => {}, onerror: () => {}, onmessage: (_event: MessageEvent<string>) => {},
+    close() { this.readyState = this.CLOSED },
+    publish(event: ThreadEvent) {
+      this.onmessage(new MessageEvent('message', { data: JSON.stringify(event) }))
+    },
+  }
+}
+
 async function openInbox(
   read: typeof api.getThreadHistory,
   initial: RouteLocationRaw = { name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } },
   overrides: Partial<typeof api> = {},
 ) {
-  const stream = {
-    onopen: () => {}, onerror: () => {}, onmessage: (_event: MessageEvent<string>) => {}, close() {},
-    publish(event: ThreadEvent) {
-      this.onmessage(new MessageEvent('message', { data: JSON.stringify(event) }))
-    },
-  }
+  const streams: ReturnType<typeof mockEventSource>[] = []
   Object.assign(api, {
     getThreadHistory: read,
-    subscribeToThreadEvents: () => stream,
+    subscribeToThreadEvents: () => {
+      const stream = mockEventSource()
+      streams.push(stream)
+      return stream
+    },
     workspaces: async () => ({ workspaces: [workspace], defaultId: workspace.id }),
     listThreads: async () => ({ data: [thread], nextCursor: null }),
     ...overrides,
@@ -53,7 +64,7 @@ async function openInbox(
   const store = useInbox()
   inbox = store
   await store.start(router)
-  return { store, stream, router }
+  return { store, stream: streams[0]!, streams, router }
 }
 
 afterEach(() => {
@@ -556,6 +567,86 @@ test('reconnecting refreshes the list while an older read is still pending', asy
   oldList.resolve({ data: [], nextCursor: null })
   await pending
   expect(store.threads).toEqual([fresh])
+})
+
+test('replaces permanently closed event streams until the server recovers', async () => {
+  jest.useFakeTimers()
+  try {
+    const { store, streams } = await openInbox(async () => history(1, 0, null))
+    const first = streams[0]!
+    first.onopen()
+    first.onerror()
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(1)
+
+    first.close()
+    first.onerror()
+    first.onerror()
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(2)
+    expect(store.connection).toBe('offline')
+
+    const second = streams[1]!
+    second.close()
+    second.onerror()
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(3)
+
+    const fresh = { ...thread, name: 'After restart' }
+    api.listThreads = async () => ({ data: [fresh], nextCursor: null })
+    api.getThreadHistory = async () => ({ ...history(1, 1, null), thread: fresh })
+    const third = streams[2]!
+    third.onopen()
+    const refreshed = Bun.sleep(0)
+    jest.advanceTimersByTime(1)
+    await refreshed
+    expect(store.connection).toBe('online')
+    expect(store.threads).toEqual([fresh])
+    expect(store.threadTitle).toBe(fresh.name)
+
+    third.close()
+    third.onerror()
+    store.stop()
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(3)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a slow workspace check survives stream replacement and cancels retries for a removed workspace', async () => {
+  jest.useFakeTimers()
+  try {
+    const { store, stream, streams, router } = await openInbox(async () => history(1, 0, null))
+    const catalog = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces>>>()
+    let checks = 0
+    api.workspaces = () => {
+      checks++
+      return catalog.promise
+    }
+    stream.close()
+    stream.onerror()
+    jest.advanceTimersByTime(3_000)
+    const replacement = streams[1]!
+    replacement.close()
+    replacement.onerror()
+    expect(checks).toBe(1)
+
+    const other = { id: 'other', path: '/other' }
+    const navigated = Promise.withResolvers<void>()
+    const removeHook = router.afterEach((to) => {
+      if (to.params.workspaceId === other.id) navigated.resolve()
+    })
+    catalog.resolve({ workspaces: [other], defaultId: other.id })
+    await navigated.promise
+    removeHook()
+    expect(store.activeWorkspaceId).toBe(other.id)
+    expect(streams).toHaveLength(3)
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(3)
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('a rename updates the list and open thread without refetching or losing to an older read', async () => {
