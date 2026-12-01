@@ -55,19 +55,19 @@ export const ThreadActions = defineComponent({
     return () => (
       <>
         <SidebarActionMenu label={t('threadActions', { name: threadTitleFor(props.thread) })} triggerRef={trigger}>
-          <SidebarActionItem
+          {inbox.canArchive && <SidebarActionItem
             icon={inbox.showArchived ? <ArchiveRestore /> : <Archive />}
             label={t(inbox.showArchived ? 'restoreThread' : 'archiveThread')}
             disabled={busy.value}
             onSelect={() => void change(inbox.showArchived ? 'unarchive' : 'archive')}
-          />
-          <SidebarActionItem
+          />}
+          {inbox.canDelete && <SidebarActionItem
             icon={<Trash2 />}
             label={t('deleteThread')}
             disabled={busy.value}
             destructive
             onSelect={() => showConfirmation(true)}
-          />
+          />}
         </SidebarActionMenu>
         {error.value && !confirming.value && <p class="sidebar-action-error" role="alert">{displayError(error.value)}</p>}
         <DialogRoot open={confirming.value} onUpdate:open={showConfirmation}>

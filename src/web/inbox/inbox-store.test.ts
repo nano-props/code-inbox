@@ -11,7 +11,7 @@ import { useInbox } from '#/web/inbox/inbox-store.ts'
 
 const originalApi = { ...api }
 const workspace = { id: 'work', path: '/work' }
-const thread = { id: 'thread', cwd: workspace.path, preview: '', updatedAt: 0 }
+const thread = { backend: 'codex' as const, id: 'thread', cwd: workspace.path, preview: '', updatedAt: 0 }
 const page = { render: () => null }
 let inbox: ReturnType<typeof useInbox> | undefined
 
@@ -40,7 +40,7 @@ function mockEventSource() {
 
 async function openInbox(
   read: typeof api.getThreadHistory,
-  initial: RouteLocationRaw = { name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } },
+  initial: RouteLocationRaw = { name: 'thread', params: { backend: 'codex', workspaceId: workspace.id, threadId: thread.id } },
   overrides: Partial<typeof api> = {},
 ) {
   const streams: ReturnType<typeof mockEventSource>[] = []
@@ -52,6 +52,7 @@ async function openInbox(
       return stream
     },
     workspaces: async () => ({ workspaces: [workspace], defaultId: workspace.id }),
+    backendAvailability: async () => ({ codex: true, opencode: true, devin: true }),
     listThreads: async () => ({ data: [thread], nextCursor: null }),
     ...overrides,
   })
@@ -108,7 +109,7 @@ test('startup retries the catalog and waits for the first list before declaring 
   expect(store.threadsPhase).toBe('idle')
   api.workspaces = async () => ({ workspaces: [workspace], defaultId: workspace.id })
   await store.loadWorkspaces()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
   expect(store.catalogPhase).toBe('ready')
   expect(store.catalogError).toBeNull()
   expect(store.threadsPhase).toBe('loading')
@@ -123,22 +124,22 @@ test('workspace switches restore the last thread independently of history loadin
     const other = { id: 'other', path: '/other' }
     const otherThread = { ...thread, id: 'other-thread', cwd: other.path }
     const pendingHistory = Promise.withResolvers<ThreadHistory>()
-    const read: typeof api.getThreadHistory = (id) => id === workspace.id
+    const read: typeof api.getThreadHistory = ({ workspaceId }) => workspaceId === workspace.id
       ? pendingHistory.promise
       : Promise.resolve({ ...history(1, 0, null), thread: otherThread })
     const workspaces = async () => ({ workspaces: [workspace, other], defaultId: workspace.id })
-    const { store, router } = await openInbox(read, '/workspaces/work/threads', {
+    const { store, router } = await openInbox(read, '/workspaces/work/agents/codex/threads', {
       workspaces,
-      listThreads: async (id) => ({ data: [id === workspace.id ? thread : otherThread], nextCursor: null }),
+      listThreads: async ({ workspaceId }) => ({ data: [workspaceId === workspace.id ? thread : otherThread], nextCursor: null }),
     })
 
     await store.openThread(thread.id)
     expect(store.loadingThreadHistory).toBe(true)
     await store.switchWorkspace(other.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/threads')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/agents/codex/threads')
     await store.openThread(otherThread.id)
     await store.switchWorkspace(workspace.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads/thread')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads/thread')
 
     const interrupted = store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
@@ -148,11 +149,11 @@ test('workspace switches restore the last thread independently of history loadin
     pendingHistory.resolve(history(1, 0, null))
     await store.switchWorkspace(other.id)
     expect(store.selectedThreadId).toBe(otherThread.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/threads/other-thread')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/agents/codex/threads/other-thread')
     store.stop()
 
     const reopened = await openInbox(read, '/', { workspaces })
-    expect(reopened.router.currentRoute.value.fullPath).toBe('/workspaces/other/threads/other-thread')
+    expect(reopened.router.currentRoute.value.fullPath).toBe('/workspaces/other/agents/codex/threads/other-thread')
     await reopened.store.switchWorkspace(workspace.id)
     expect(reopened.store.selectedThreadId).toBe(thread.id)
   } finally {
@@ -161,7 +162,7 @@ test('workspace switches restore the last thread independently of history loadin
 })
 
 test('workspace switches restore the archive only after it is opened', async () => {
-  const key = storageKeys.threadNavigation(workspace.id)
+  const key = storageKeys.threadNavigation(workspace.id, 'codex')
   const stored = new Map([[key, JSON.stringify({
     list: 'active', activeThreadId: thread.id, archivedThreadId: null,
   })]])
@@ -171,7 +172,7 @@ test('workspace switches restore the archive only after it is opened', async () 
     const other = { id: 'other', path: '/other' }
     const { store, router } = await openInbox(
       async () => ({ ...history(1, 0, null), archived: true }),
-      '/workspaces/other/threads',
+      '/workspaces/other/agents/codex/threads',
       {
         workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
         listThreads: async (_workspace, _cursor, archived) => ({ data: archived ? [thread] : [], nextCursor: null }),
@@ -180,7 +181,7 @@ test('workspace switches restore the archive only after it is opened', async () 
 
     await store.switchWorkspace(workspace.id)
     await Bun.sleep(0)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
     expect(store.showArchived).toBe(false)
     expect(store.selectedThreadId).toBeNull()
     expect(store.threads).toEqual([])
@@ -190,20 +191,20 @@ test('workspace switches restore the archive only after it is opened', async () 
     await store.switchWorkspace(other.id)
     expect(store.showArchived).toBe(false)
     await store.switchWorkspace(workspace.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads')
     expect(store.selectedThreadId).toBeNull()
 
     await store.openThread(thread.id)
     expect(navigation()).toMatchObject({ list: 'archived', archivedThreadId: thread.id })
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads/thread')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads/thread')
     expect(store.selectedThreadId).toBe(thread.id)
 
     await store.setArchiveView(false)
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
     expect(navigation()).toEqual({ list: 'active', activeThreadId: null, archivedThreadId: null })
   } finally {
     restoreStorage()
@@ -211,7 +212,7 @@ test('workspace switches restore the archive only after it is opened', async () 
 })
 
 test('unverified links preserve the last thread and missing saved threads return to the list', async () => {
-  const key = storageKeys.threadNavigation(workspace.id)
+  const key = storageKeys.threadNavigation(workspace.id, 'codex')
   const stored = new Map([[key, JSON.stringify({
     list: 'active', activeThreadId: thread.id, archivedThreadId: null,
   })]])
@@ -222,7 +223,7 @@ test('unverified links preserve the last thread and missing saved threads return
     const { store, router } = await openInbox(async (_workspace, id) => {
       if (id === 'wrong') throw new AppError('wrongWorkspace')
       throw new AppError('networkError')
-    }, '/workspaces/work/threads/wrong', {
+    }, '/workspaces/work/agents/codex/threads/wrong', {
       workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
     })
     expect(store.threadHistoryError).toMatchObject({ code: 'wrongWorkspace' })
@@ -231,20 +232,20 @@ test('unverified links preserve the last thread and missing saved threads return
     await store.switchWorkspace(other.id)
     await store.switchWorkspace(workspace.id)
     await Bun.sleep(0)
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads/thread')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads/thread')
     expect(store.threadHistoryError).toMatchObject({ code: 'networkError' })
     expect(savedThread()).toBe(thread.id)
 
     api.getThreadHistory = async () => { throw new AppError('threadNotFound', 404) }
     await store.refreshThreadHistory()
-    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
     expect(store.selectedThreadId).toBeNull()
     expect(savedThread()).toBeNull()
 
     const linked = { ...thread, id: 'linked' }
     const pendingHistory = Promise.withResolvers<ThreadHistory>()
     api.getThreadHistory = () => pendingHistory.promise
-    await router.push('/workspaces/work/threads/linked')
+    await router.push('/workspaces/work/agents/codex/threads/linked')
     expect(savedThread()).toBeNull()
     pendingHistory.resolve({ ...history(1, 0, null), thread: linked })
     await Bun.sleep(0)
@@ -285,7 +286,7 @@ test('a thread outside the current list can retry when returning to the list thr
 
   removeGuard()
   await store.refreshThreadHistory()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
   expect(store.threadHistoryPhase).toBe('idle')
 })
 
@@ -293,7 +294,7 @@ test('loading more threads preserves the visible list and retries the same page 
   const earlier = { ...thread, id: 'earlier' }
   const page = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
   const cursors: (string | undefined)[] = []
-  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work/threads', {
+  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work/agents/codex/threads', {
     listThreads: async (_workspace, cursor) => {
       cursors.push(cursor)
       return cursor ? page.promise : { data: [thread], nextCursor: 'earlier' }
@@ -321,7 +322,7 @@ test('loading more threads preserves the visible list and retries the same page 
 })
 
 test('a failed refresh keeps the loaded list and reports a retryable list error', async () => {
-  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work/threads')
+  const { store } = await openInbox(async () => history(1, 0, null), '/workspaces/work/agents/codex/threads')
   api.listThreads = async () => { throw new Error('thread list unavailable') }
   await store.refreshThreadList()
   expect(store.threads).toEqual([thread])
@@ -340,30 +341,30 @@ test('archive navigation keeps the list and thread under the same path', async (
   const listScopes: boolean[] = []
   const { store, router } = await openInbox(
     async () => ({ ...history(1, 0, null), archived: true }),
-    '/workspaces/work/threads',
+    '/workspaces/work/agents/codex/threads',
     { listThreads: async (_workspace, _cursor, archived = false) => {
       listScopes.push(archived)
       return { data: archived ? [thread] : [], nextCursor: null }
     } },
   )
   await store.setArchiveView(true)
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads')
   expect(showsChat(router.currentRoute.value)).toBe(false)
   expect(listScopes.at(-1)).toBe(true)
 
   await store.openThread(thread.id)
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads/thread')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads/thread')
   expect(showsChat(router.currentRoute.value)).toBe(true)
   expect(store.selectedThreadId).toBe(thread.id)
 
   await store.showThreadList()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads')
   expect(showsChat(router.currentRoute.value)).toBe(false)
   expect(store.selectedThreadId).toBeNull()
   expect(store.showArchived).toBe(true)
 
   await store.openDraft()
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/draft')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/draft')
   expect(showsChat(router.currentRoute.value)).toBe(true)
   expect(store.selectedThreadId).toBeNull()
   expect(store.showArchived).toBe(false)
@@ -373,7 +374,7 @@ test('restoring the open thread returns to the archive list', async () => {
   let archived = true
   const { store, router } = await openInbox(
     async () => ({ ...history(1, 0, null), archived }),
-    '/workspaces/work/archived-threads/thread',
+    '/workspaces/work/agents/codex/archived-threads/thread',
     {
       changeThread: async (_workspace, threadId, action) => {
         archived = false
@@ -388,14 +389,14 @@ test('restoring the open thread returns to the archive list', async () => {
   await store.changeThread(thread.id, 'unarchive')
   await Bun.sleep(0)
 
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/archived-threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/archived-threads')
   expect(store.showArchived).toBe(true)
   expect(store.selectedThreadId).toBeNull()
   expect(store.threads).not.toContainEqual(thread)
 })
 
 test('a new thread finishing after the user returns to the list does not reopen the chat', async () => {
-  const { store, router } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/draft')
+  const { store, router } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/agents/codex/draft')
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
   const created = { ...thread, id: 'created' }
   api.sendMessage = () => sent.promise
@@ -406,10 +407,10 @@ test('a new thread finishing after the user returns to the list does not reopen 
   await store.showThreadList()
   expect(store.outgoingMessage).toBeUndefined()
   api.listThreads = async () => ({ data: [created, thread], nextCursor: null })
-  sent.resolve({ thread: created, live: { revision: 0, approvals: [] } })
+  sent.resolve({ thread: created, turnId: '1', live: { revision: 0, approvals: [] } })
   await sending
 
-  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/threads')
+  expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
   expect(store.selectedThreadId).toBeNull()
   expect(store.threads).toContainEqual(created)
 })
@@ -419,7 +420,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
   const read = Promise.withResolvers<ThreadHistory>()
-  const { store } = await openConnectedInbox(() => read.promise, '/workspaces/work/draft')
+  const { store } = await openConnectedInbox(() => read.promise, '/workspaces/work/agents/codex/draft')
   api.sendMessage = () => sent.promise
   store.draft = 'new thread'
   const sending = store.sendMessage()
@@ -489,8 +490,8 @@ test('a created thread is selected only after the router accepts its URL', async
   const { store, router } = await openConnectedInbox((_workspace, id) => {
     requestedIds.push(id)
     return historyRequest.promise
-  }, '/workspaces/work/draft')
-  api.sendMessage = async () => ({ thread: created, live: started })
+  }, '/workspaces/work/agents/codex/draft')
+  api.sendMessage = async () => ({ thread: created, turnId: started.turn.id, live: started })
   api.listThreads = async () => ({ data: [created, thread], nextCursor: null })
   const removeGuard = router.beforeEach((to) => to.params.threadId !== created.id)
 
@@ -503,11 +504,11 @@ test('a created thread is selected only after the router accepts its URL', async
   expect(requestedIds).toEqual([])
 
   const accepted = { ...thread, id: 'accepted' }
-  api.sendMessage = async () => ({ thread: accepted, live: started })
+  api.sendMessage = async () => ({ thread: accepted, turnId: started.turn.id, live: started })
   api.listThreads = async () => ({ data: [accepted, created, thread], nextCursor: null })
   store.draft = 'start another thread'
   await store.sendMessage()
-  expect(router.currentRoute.value.fullPath).toBe(`/workspaces/${workspace.id}/threads/${accepted.id}`)
+  expect(router.currentRoute.value.fullPath).toBe(`/workspaces/${workspace.id}/agents/codex/threads/${accepted.id}`)
   expect(store.selectedThreadId).toBe(accepted.id)
   expect(store.live).toEqual(started)
   expect(requestedIds).toEqual([accepted.id])
@@ -531,7 +532,7 @@ test('an offline composer keeps the draft and resumes sending when the stream re
     const { store, stream, streams } = await openInbox(async () => history(1, 0, null), undefined, {
       sendMessage: async () => {
         sends++
-        return { thread, live: { approvals: [], revision: 0 } }
+        return { thread, turnId: '1', live: { approvals: [], revision: 0 } }
       },
     })
     const file = new File(['attached text'], 'notes.txt')
@@ -809,7 +810,7 @@ test('list invalidation refreshes changes inside later pages with an unchanged f
 test('a delayed archive response cannot undo a newer restore event', async () => {
   const response = Promise.withResolvers<Awaited<ReturnType<typeof api.changeThread>>>()
   let archived = false
-  const { store, stream } = await openInbox(async () => history(1, 0, null), '/workspaces/work/threads', {
+  const { store, stream } = await openInbox(async () => history(1, 0, null), '/workspaces/work/agents/codex/threads', {
     changeThread: () => response.promise,
     listThreads: async () => ({ data: archived ? [] : [thread], nextCursor: null }),
   })
@@ -907,7 +908,7 @@ test('sending applies remote downgrades and requires a local selection for full 
     const requests: unknown[] = []
     api.sendMessage = async (_workspace, _text, _id, _files, options) => {
       requests.push(options)
-      return { thread, live: { revision: 0, approvals: [] } }
+      return { thread, turnId: '1', live: { revision: 0, approvals: [] } }
     }
     store.draft = 'sandboxed draft'
     stored.set(key, 'full-access')
@@ -965,7 +966,7 @@ test('an unconfirmed draft checks the original receipt on retry instead of sendi
   api.messageReceipt = async (_workspace, receipt) => {
     lookups.push(receipt)
     if (lookups.length === 1) throw new AppError('messageDeliveryUnknown')
-    return { thread, live: { revision: 0, approvals: [] } }
+    return { thread, turnId: '1', live: { revision: 0, approvals: [] } }
   }
   store.draft = 'sample'
   await store.sendMessage()
@@ -1029,15 +1030,293 @@ test('a failed send restores its draft even after navigating to a different draf
   store.draft = '  first draft  '
   store.attachFiles([attachment])
   const sending = store.sendMessage()
-  await router.push({ name: 'threads', params: { workspaceId: workspace.id } })
+  await router.push({ name: 'threads', params: { backend: 'codex', workspaceId: workspace.id } })
   store.draft = 'another draft'
   expect(store.draftGeneration).toEqual({})
   sent.reject(new Error('send failed'))
   await sending
   expect(store.draft).toBe('another draft')
-  await router.push({ name: 'thread', params: { workspaceId: workspace.id, threadId: thread.id } })
+  await router.push({ name: 'thread', params: { backend: 'codex', workspaceId: workspace.id, threadId: thread.id } })
   expect(store.draft).toBe('  first draft  ')
   expect(store.draftFiles).toEqual([attachment])
   expect(store.draftGeneration).toEqual({ model: 'second', effort: 'high' })
   expect(store.outgoingMessage).toBeUndefined()
+})
+
+test('agents in the same workspace keep separate routes, threads, drafts, and live events', async () => {
+  const restoreStorage = mockStorage()
+  try {
+    const opencode = { ...thread, backend: 'opencode' as const, name: 'OpenCode thread' }
+    const { store, router, streams } = await openInbox(
+      async ({ backend }) => ({ ...history(1, 0, null), thread: backend === 'codex' ? thread : opencode }),
+      undefined,
+      { listThreads: async ({ backend }) => ({ data: [backend === 'codex' ? thread : opencode], nextCursor: null }) },
+    )
+    expect(store.selectedThread?.backend).toBe('codex')
+    store.draft = 'Codex draft'
+
+    await store.setWorkspaceAgent(workspace.id, 'opencode')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/opencode/threads')
+    expect(store.threads.map(({ backend }) => backend)).toEqual(['opencode'])
+    await store.openThread(thread.id)
+    expect(router.currentRoute.value.params.backend).toBe('opencode')
+    expect(store.selectedThread?.name).toBe(opencode.name)
+    expect(store.draft).toBe('')
+    store.draft = 'OpenCode draft'
+    streams[0]!.publish({
+      type: 'live', threadId: thread.id, live: { turn: turn(2, 'inProgress'), approvals: [], revision: 10 },
+    })
+    expect(store.active).toBe(false)
+
+    await store.setWorkspaceAgent(workspace.id, 'codex')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads/thread')
+    expect(store.draft).toBe('Codex draft')
+    await store.setWorkspaceAgent(workspace.id, 'opencode')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/opencode/threads/thread')
+    expect(store.draft).toBe('OpenCode draft')
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('an unavailable Agent cannot be selected and its saved route falls back to an installed Agent', async () => {
+  const restoreStorage = mockStorage(new Map([[storageKeys.workspaceAgent(workspace.id), 'devin']]))
+  try {
+    const loads: string[] = []
+    const { store, router } = await openInbox(
+      async () => history(1, 0, null),
+      '/workspaces/work/agents/devin/threads/unavailable',
+      {
+        backendAvailability: async () => ({ codex: false, opencode: true, devin: false }),
+        listThreads: async ({ backend }) => {
+          loads.push(backend)
+          return { data: [], nextCursor: null }
+        },
+      },
+    )
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/opencode/threads')
+    await store.setWorkspaceAgent(workspace.id, 'devin')
+    await store.setWorkspaceAgent(workspace.id, 'codex')
+    expect(store.activeBackend).toBe('opencode')
+    expect(loads).toEqual(['opencode'])
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('a workspace stays usable for navigation until an Agent becomes available', async () => {
+  const restoreStorage = mockStorage()
+  try {
+    const { store, router, streams } = await openInbox(async () => history(1, 0, null), '/', {
+      backendAvailability: async () => ({ codex: false, opencode: false, devin: false }),
+    })
+    expect(store.activeWorkspaceId).toBe(workspace.id)
+    expect(store.hasActiveBackend).toBe(false)
+    expect(streams).toHaveLength(0)
+    await store.openDraft()
+    expect(router.currentRoute.value.fullPath).toBe('/')
+
+    api.backendAvailability = async () => ({ codex: true, opencode: false, devin: false })
+    await store.refreshBackendAvailability(new AbortController().signal)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
+    expect(store.hasActiveBackend).toBe(true)
+    expect(streams).toHaveLength(1)
+
+    api.backendAvailability = async () => ({ codex: false, opencode: false, devin: false })
+    await store.refreshBackendAvailability(new AbortController().signal)
+    expect(router.currentRoute.value.fullPath).toBe('/')
+    expect(store.threads).toEqual([])
+    expect(streams[0]!.readyState).toBe(streams[0]!.CLOSED)
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('a fallback Agent preserves the workspace preference for the next visit', async () => {
+  const key = storageKeys.workspaceAgent(workspace.id)
+  const stored = new Map([[key, 'opencode']])
+  const restoreStorage = mockStorage(stored)
+  try {
+    const other = { id: 'other', path: '/other' }
+    const { store, router } = await openInbox(
+      async () => history(1, 0, null),
+      '/workspaces/work/agents/opencode/threads',
+      {
+        backendAvailability: async () => ({ codex: true, opencode: false, devin: false }),
+        workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
+      },
+    )
+    expect(store.workspaceAgent(workspace.id)).toBe('codex')
+    expect(store.workspaceAgentPreference(workspace.id)).toBe('opencode')
+    expect(stored.get(key)).toBe('opencode')
+
+    api.backendAvailability = async () => ({ codex: true, opencode: true, devin: false })
+    await store.refreshBackendAvailability(new AbortController().signal)
+    expect(store.activeBackend).toBe('codex')
+    await store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/opencode/threads')
+
+    await store.setWorkspaceAgent(workspace.id, 'codex')
+    expect(stored.get(key)).toBe('codex')
+  } finally {
+    restoreStorage()
+  }
+})
+
+test('ACP completion refreshes native history and late snapshots cannot restore the temporary reply', async () => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const { store, stream } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null), thread: acpThread }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  const persisted = { ...turn(2, 'recorded'), messages: [{ id: 'reply', role: 'assistant' as const, text: 'Canonical reply' }] }
+  const temporary = { ...turn(1), messages: [{ ...persisted.messages[0], text: 'Streamed reply' }] }
+  const completed = { approvals: [], revision: 2, turnIsTransient: true as const, turn: temporary }
+  const reading = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => reading.promise
+  stream.publish({ type: 'live', threadId: thread.id, live: { ...completed, revision: 1, turn: { ...temporary, status: 'inProgress' } } })
+  stream.publish({ type: 'live', threadId: thread.id, live: completed })
+  expect(store.allTurns).toEqual([temporary])
+  reading.reject(new Error('Agent unavailable'))
+  await Promise.resolve()
+  expect(store.threadHistoryError?.message).toBe('Agent unavailable')
+  expect(store.allTurns).toEqual([temporary])
+
+  api.getThreadHistory = async () => ({
+    ...history(1, 0, null), thread: acpThread, turns: [persisted], live: { approvals: [], revision: 2 },
+  })
+  await store.refreshThreadHistory()
+  expect(store.allTurns).toEqual([persisted])
+  stream.publish({ type: 'live', threadId: thread.id, live: completed })
+  expect(store.allTurns).toEqual([persisted])
+
+  const next = turn(3, 'inProgress')
+  stream.publish({ type: 'live', threadId: thread.id, live: { approvals: [], revision: 3, turnIsTransient: true, turn: next } })
+  expect(store.allTurns).toEqual([persisted, next])
+})
+
+test('ACP accepts new live replies after reconnecting to a restarted server while replay is pending', async () => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const { store, stream } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null), thread: acpThread }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  const oldRead = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => oldRead.promise
+  stream.publish({
+    type: 'live', threadId: thread.id,
+    live: { approvals: [], revision: 25, turnIsTransient: true, turn: turn(1) },
+  })
+  const saved = { ...history(1, 1, null), thread: acpThread }
+  api.getThreadHistory = async () => saved
+  stream.onopen()
+  await Promise.resolve()
+  oldRead.resolve(saved)
+  expect(store.allTurns).toEqual(saved.turns)
+
+  const next = turn(2, 'inProgress')
+  stream.publish({
+    type: 'live', threadId: thread.id,
+    live: { approvals: [], revision: 1, turnIsTransient: true, turn: next },
+  })
+  expect(store.allTurns).toEqual([...saved.turns, next])
+})
+
+test('a dispatched ACP draft can be stopped before acceptance and stays a draft if rejected', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const { store, stream, router } = await openConnectedInbox(
+    async () => history(1, 0, null),
+    '/workspaces/work/agents/opencode/draft',
+  )
+  let receipt: string | undefined
+  let stopped: string | undefined
+  api.sendMessage = (_scope, _text, _id, _files, _options, id) => {
+    receipt = id
+    return response.promise
+  }
+  api.interruptThread = async (_scope, id) => { stopped = id }
+  store.draft = 'Draft to keep'
+  const sending = store.sendMessage()
+  expect(receipt).toBeDefined()
+  stream.publish({
+    type: 'live', threadId: 'dispatch-only',
+    live: { revision: 1, approvals: [], pendingTurn: { id: 'pending', receiptId: receipt } },
+  })
+  expect(store.active).toBe(true)
+  await store.interruptThread()
+  expect(stopped).toBe('dispatch-only')
+  response.reject(new Error('Agent rejected the prompt'))
+  await sending
+  expect(store.active).toBe(false)
+  expect(store.draft).toBe('Draft to keep')
+  expect(router.currentRoute.value.name).toBe('draft')
+})
+
+test('a pending ACP draft can be stopped after switching agents and does not block Codex', async () => {
+  const opencode = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const codex = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const { store, stream, streams } = await openConnectedInbox(
+    async () => history(1, 0, null),
+    '/workspaces/work/agents/opencode/draft',
+    { listThreads: async () => ({ data: [], nextCursor: null, canList: false }) },
+  )
+  const receiptIds = new Map<string, string | undefined>()
+  api.sendMessage = ({ backend }, _text, _id, _files, _options, receipt) => {
+    receiptIds.set(backend, receipt)
+    return (backend === 'opencode' ? opencode : codex).promise
+  }
+  const stopped: string[] = []
+  api.interruptThread = async ({ backend }, id) => { stopped.push(backend + '/' + id) }
+  store.draft = 'OpenCode request'
+  expect(store.canSend).toBe(true)
+  const sendingOpenCode = store.sendMessage()
+  await store.setWorkspaceAgent(workspace.id, 'codex')
+  streams.at(-1)!.onopen()
+  await store.openDraft()
+  store.draft = 'Codex request'
+  expect(store.canSend).toBe(true)
+  const sendingCodex = store.sendMessage()
+  const pending: ThreadEvent = {
+    type: 'live', threadId: 'dispatch-only',
+    live: { revision: 1, approvals: [], pendingTurn: { id: 'pending', receiptId: receiptIds.get('opencode') } },
+  }
+  stream.publish(pending)
+  expect(store.active).toBe(false)
+  await store.setWorkspaceAgent(workspace.id, 'opencode')
+  streams.at(-1)!.onopen()
+  streams.at(-1)!.publish(pending)
+  await store.openDraft()
+  expect(store.active).toBe(true)
+  await store.interruptThread()
+  expect(stopped).toEqual(['opencode/dispatch-only'])
+  opencode.reject(new Error('Agent rejected the prompt'))
+  await sendingOpenCode
+  expect(store.draft).toBe('OpenCode request')
+  await store.setWorkspaceAgent(workspace.id, 'codex')
+  streams.at(-1)!.onopen()
+  await store.openDraft()
+  expect(store.draftSending).toBe(true)
+  codex.reject(new Error('Agent rejected the prompt'))
+  await sendingCodex
+  expect(store.draft).toBe('Codex request')
+})
+
+test('setting the agent for another workspace saves the choice without leaving the current workspace', async () => {
+  const restoreStorage = mockStorage()
+  try {
+    const other = { id: 'other', path: '/other' }
+    const { store, router } = await openInbox(
+      async () => history(1, 0, null),
+      '/workspaces/work/agents/codex/threads',
+      { workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }) },
+    )
+    await store.setWorkspaceAgent(other.id, 'opencode')
+    expect(store.workspaceAgent(other.id)).toBe('opencode')
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/work/agents/codex/threads')
+    await store.switchWorkspace(other.id)
+    expect(router.currentRoute.value.fullPath).toBe('/workspaces/other/agents/opencode/threads')
+  } finally {
+    restoreStorage()
+  }
 })

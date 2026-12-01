@@ -6,9 +6,14 @@ The server supports modern Linux and macOS. Use Bun 1.4.5 or newer to build or r
 
 `./serve.sh` builds and launches the binary. The script forwards arguments to `code-inbox serve` and uses the directory you run it from as the default workspace on first launch.
 
-The server launches one Codex App Server through Execa and exchanges JSON-RPC messages over stdio. The Vue frontend receives streaming replies and approval requests over server-sent events. Stopping the server with Ctrl+C or SIGTERM stops its App Server child.
+Code Inbox starts each Agent on demand and reuses its process across workspaces. Codex uses
+`codex app-server`. OpenCode and Devin use `opencode acp` and `devin acp` over stdio.
+Each Agent supplies its own session list and history. Stopping Code Inbox also stops its Agent
+processes. Install and sign in to the CLIs you want to use on the server.
 
-Thread history requires App Server support for `thread/turns/list`.
+Codex history requires App Server support for `thread/turns/list`. Delivery recovery uses
+`clientUserMessageId` and the returned `clientId` from the current App Server protocol.
+ACP history uses `session/list` and `session/load` when advertised by the Agent.
 
 To serve a frontend build with the source server, run `bun run build:web` and then `bun run start`.
 `bun run dev` starts Vite and Hono. Set `INBOX_WORKSPACE` before running it to choose an initial workspace.
@@ -29,6 +34,8 @@ code-inbox serve --port 4320 --workspace /path/to/project
 | `INBOX_PORT` | `4310` |
 | `INBOX_HOST` | `127.0.0.1` |
 | `INBOX_CODEX_BIN` | `codex` from PATH |
+| `INBOX_OPENCODE_BIN` | `opencode` from PATH |
+| `INBOX_DEVIN_BIN` | `devin` from PATH |
 | `INBOX_PASSWORD` | The password stored in the data directory when unset or empty. |
 
 ## Authentication and HTTPS
@@ -50,8 +57,9 @@ and short Git commit hash, for example `{"version":"0.2.0","commit":"abc1234"}`.
 is `null` when the hash is unavailable. Standalone binaries embed the hash at build time.
 
 For server use, place the app behind an HTTPS reverse proxy, forward `X-Forwarded-Proto`,
-and preserve streaming responses for `/api/thread-events`. An instance grants signed-in users
-access to the same backend Codex account and workspace picker.
+and preserve streaming responses for `/api/backends/<backend>/thread-events`. Signed-in users
+share the workspace picker and the Agent accounts configured on the server.
+Thread and model API requests include the workspace ID as the `workspace` query parameter.
 
 ## Attachment storage
 

@@ -222,11 +222,11 @@ button:disabled,
 .sidebar-row > .sidebar-action-error {
   grid-column: 1 / -1;
 }
-.workspace-row svg {
+.workspace-row :is(svg, .workspace-agent-icon) {
   flex: none;
   color: var(--muted);
 }
-.workspace-row.is-selected svg {
+.workspace-row.is-selected :is(svg, .workspace-agent-icon) {
   color: var(--goblin-accent-text);
 }
 .sidebar-row > :is(.workspace-row, .thread) {

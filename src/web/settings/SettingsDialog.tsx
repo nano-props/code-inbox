@@ -1,6 +1,6 @@
 import { displayError, languages, t } from '#/web/i18n/index.ts'
 import { defineComponent, onScopeDispose, ref, watch } from 'vue'
-import { Check, ChevronDown, LogOut, Settings, X } from '@lucide/vue'
+import { LogOut, Settings, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -10,67 +10,13 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
-  SelectContent,
-  SelectIcon,
-  SelectItem,
-  SelectItemIndicator,
-  SelectItemText,
-  SelectPortal,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectViewport,
 } from 'reka-ui'
 import { formatBuildInfo } from '#/shared/build-info.ts'
 import { api } from '#/web/api-client.ts'
 import { useSession } from '#/web/sessions/session-store.ts'
 import { modes, palettes, usePreferences } from '#/web/settings/preferences-store.ts'
+import { SelectField } from '#/web/components/SelectField.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
-
-interface SettingSelectProps {
-  id: string
-  label: string
-  value: string
-  options: readonly { id: string; label: string }[]
-  onChange: (value: unknown) => void
-}
-
-const SettingSelect = defineComponent<SettingSelectProps>({
-  props: ['id', 'label', 'value', 'options', 'onChange'],
-  setup(props) {
-    return () => (
-      <div class="settings-row">
-        <span id={props.id}>{props.label}</span>
-        <SelectRoot modelValue={props.value} onUpdate:modelValue={props.onChange}>
-          <SelectTrigger class="flex min-w-28 items-center justify-between gap-[0.65rem] rounded-md border border-input-edge bg-control px-2 py-[0.23rem] shadow-inbox-xs [&:hover]:bg-control-hover" aria-labelledby={props.id}>
-            <SelectValue />
-            <SelectIcon asChild>
-              <ChevronDown class="text-muted" size={14} />
-            </SelectIcon>
-          </SelectTrigger>
-          <SelectPortal>
-            <SelectContent class="select-menu" position="popper" align="end" sideOffset={4}>
-              <ScrollArea class="menu-scroll max-h-[max(0px,_calc(var(--reka-select-content-available-height,_100dvh)_-_0.4rem_-_2px))]" renderViewport={({ viewport, content }) => (
-                <SelectViewport ref={viewport} class="scroll-area-viewport">
-                  <div ref={content}>
-                    {props.options.map((item) => (
-                      <SelectItem class="select-item" value={item.id} key={item.id}>
-                        <SelectItemIndicator>
-                          <Check size={14} />
-                        </SelectItemIndicator>
-                        <SelectItemText>{item.label}</SelectItemText>
-                      </SelectItem>
-                    ))}
-                  </div>
-                </SelectViewport>
-              )} />
-            </SelectContent>
-          </SelectPortal>
-        </SelectRoot>
-      </div>
-    )
-  },
-})
 
 export const SettingsDialog = defineComponent({
   setup() {
@@ -119,21 +65,21 @@ export const SettingsDialog = defineComponent({
             </header>
             <DialogDescription class="sr-only">{t('settingsDescription')}</DialogDescription>
             <ScrollArea class="dialog-scroll" contentClass="py-[0.55rem] px-[0.8rem]">
-              <SettingSelect
+              <SelectField
                 id="settings-palette"
                 label={t('themePreset')}
                 value={preferences.palette}
                 options={palettes.map((option) => (option.id === 'mono' ? { ...option, label: t('mono') } : option))}
                 onChange={preferences.setPalette}
               />
-              <SettingSelect
+              <SelectField
                 id="settings-appearance"
                 label={t('appearance')}
                 value={preferences.mode}
                 options={modes.map((option) => ({ ...option, label: t(option.label) }))}
                 onChange={preferences.setMode}
               />
-              <SettingSelect
+              <SelectField
                 id="settings-language"
                 label={t('language')}
                 value={preferences.language}

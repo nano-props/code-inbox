@@ -35,6 +35,12 @@ function renderMessage(message: Message, sending = false) {
   )
 }
 
+const stopReasonLabels = {
+  refusal: 'agentRefused',
+  max_tokens: 'agentTokenLimit',
+  max_turn_requests: 'agentRequestLimit',
+} as const
+
 export const ChatTranscript = defineComponent({
   props: {
     starting: Boolean,
@@ -157,7 +163,7 @@ export const ChatTranscript = defineComponent({
       const outgoingBubble = outgoing && renderMessage(outgoing.message, outgoing.sending)
       const hasMessage = (message: Message) => Boolean(message.text || message.attachments?.length)
       const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
-        turn.activity || turn.error || turn.messages.some(hasMessage),
+        turn.activity || turn.error || turn.stopReason || turn.messages.some(hasMessage),
       )
       const initialLoad = props.starting || (!hasContent && inbox.loadingThreadHistory)
       const loadError = props.startupError ?? inbox.threadHistoryError
@@ -207,7 +213,8 @@ export const ChatTranscript = defineComponent({
                   const assistant = messages.findIndex((message) => message.role === 'assistant')
                   const inTurn = outgoing?.turnId === turn.id
                   const boundary = assistant === -1 ? messages.length : assistant
-                  if (!messages.length && !turn.activity && !turn.error && !isLive && !inTurn) return null
+                  const error = turn.stopReason ? t(stopReasonLabels[turn.stopReason]) : turn.error
+                  if (!messages.length && !turn.activity && !error && !isLive && !inTurn) return null
                   return (
                     <div class="grid min-w-0 gap-[0.65rem]" key={turn.id}>
                       {inTurn && outgoingBubble}
@@ -218,7 +225,7 @@ export const ChatTranscript = defineComponent({
                         offline={inbox.connection === 'offline'}
                       />
                       {messages.slice(boundary).map((message) => renderMessage(message))}
-                      {turn.error && <p role={isLive ? 'alert' : undefined} class="text-danger-text wrap-anywhere">{turn.error}</p>}
+                      {error && <p role={isLive ? 'alert' : undefined} class="text-danger-text wrap-anywhere">{error}</p>}
                     </div>
                   )
                 })}

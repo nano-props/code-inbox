@@ -1,3 +1,4 @@
+import { backendNames } from '#/shared/backends.ts'
 import { t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
 import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, X } from '@lucide/vue'
@@ -83,7 +84,8 @@ export const ThreadToolbar = defineComponent({
         ) : (
           <>
             {(!inbox.selectedThreadId || inbox.selectedThread) && <h1 class="truncate text-ui font-semibold" title={inbox.threadTitle}>{inbox.threadTitle}</h1>}
-            {!inbox.showArchived && inbox.selectedThreadId && inbox.selectedThread && (
+            {inbox.activeWorkspaceId && inbox.hasActiveBackend && <span class="shrink-0 text-inbox-xs text-muted">{backendNames[inbox.activeBackend]}</span>}
+            {inbox.canArchive && !inbox.showArchived && inbox.selectedThreadId && inbox.selectedThread && (
               <button
                 class="icon-button"
                 ref={renameButton}

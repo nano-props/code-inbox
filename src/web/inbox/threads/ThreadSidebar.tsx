@@ -34,6 +34,8 @@ export const ThreadSidebar = defineComponent({
       return inbox.threads.filter((thread) => `${threadTitleFor(thread)} ${thread.preview}`.toLowerCase().includes(query))
     })
 
+    watch(() => inbox.activeBackend, () => { filter.value = '' })
+
     watch(visibleThreads, async (threads, previous) => {
       const focusedId = focusedThreadId()
       if (focusedId === undefined || threads.some((thread) => thread.id === focusedId)) return
@@ -96,13 +98,13 @@ export const ThreadSidebar = defineComponent({
         <ScrollArea class="sidebar-scroll flex-1">
           <WorkspaceNavigation />
           <div class="pt-2 px-[0.45rem] pb-[0.05rem]">
-            <button class="new-button flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] min-h-9 py-[0.3rem] px-[0.55rem] text-ui font-semibold" disabled={!inbox.activeWorkspaceId} onClick={() => void inbox.openDraft()}>
+            <button class="new-button flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] min-h-9 py-[0.3rem] px-[0.55rem] text-ui font-semibold" disabled={!inbox.activeWorkspaceId || !inbox.hasActiveBackend} onClick={() => void inbox.openDraft()}>
               <Plus class="text-accent-text" size={16} /> {t('newThread')}
             </button>
             <div class="navigator-heading">
               <h2>{t(inbox.showArchived ? 'archivedThreads' : 'threads')}</h2>
               <div class="flex gap-[0.1rem]">
-                <button
+                {inbox.canArchive && <button
                   class="icon-button aria-pressed:[&:not(:hover:enabled)]:bg-accent-selection aria-pressed:[&:not(:hover:enabled)]:text-accent-text"
                   type="button"
                   aria-label={t('archivedThreads')}
@@ -112,7 +114,7 @@ export const ThreadSidebar = defineComponent({
                   onClick={() => inbox.setArchiveView(!inbox.showArchived)}
                 >
                   <Archive size={15} aria-hidden="true" />
-                </button>
+                </button>}
                 <button
                   ref={searchButton}
                   class="icon-button"
@@ -155,10 +157,12 @@ export const ThreadSidebar = defineComponent({
             aria-label={t(inbox.showArchived ? 'archivedThreads' : 'recentThreads')}
           >
             {visibleThreads.value.map((thread) => (
-              <div class="sidebar-row" key={thread.id} data-thread-id={thread.id}>
+              <div class="sidebar-row" key={thread.backend + '/' + thread.id} data-thread-id={thread.id}>
                 <button
-                  class={['thread flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] py-[0.3rem] px-[0.55rem] min-h-[2.15rem] compact:min-h-[2.55rem]', inbox.selectedThreadId === thread.id && 'is-selected']}
+                  class={['thread flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] py-[0.3rem] px-[0.55rem] min-h-[2.15rem] compact:min-h-[2.55rem] disabled:opacity-60', inbox.selectedThreadId === thread.id && 'is-selected']}
                   aria-current={inbox.selectedThreadId === thread.id ? 'page' : undefined}
+                  title={thread.canOpen === false ? t('cannotOpenSavedThread') : undefined}
+                  disabled={thread.canOpen === false}
                   onClick={() => void inbox.openThread(thread.id)}
                 >
                   <span class="thread-icon grid place-items-center flex-none text-muted w-4">
@@ -169,12 +173,16 @@ export const ThreadSidebar = defineComponent({
                     {thread.preview && thread.preview !== threadTitleFor(thread) && <small class="truncate text-inbox-xs text-muted">{thread.preview}</small>}
                   </span>
                 </button>
-                <ThreadActions thread={thread} />
+                {(inbox.canArchive || inbox.canDelete) && <ThreadActions thread={thread} />}
               </div>
             ))}
             {!props.compact && inbox.threadsPhase === 'loading' && !inbox.threads.length && <LoadStatus />}
+            {inbox.activeWorkspaceId && !inbox.hasActiveBackend && (
+              <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">{t('noAgentsInstalled')}</p>
+            )}
             {inbox.threadsError && <LoadStatus error={inbox.threadsError} retry={inbox.retryThreadList} />}
-            {inbox.threadsPhase === 'ready' && !inbox.threadsError && !visibleThreads.value.length && (
+            {!inbox.canList && <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">{t('localThreadsOnly')}</p>}
+            {inbox.threadsPhase === 'ready' && !inbox.threadsError && !visibleThreads.value.length && (inbox.canList || filter.value) && (
               <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">
                 {t(filter.value ? 'noMatchingThreads' : inbox.showArchived ? 'noArchivedThreads' : 'noThreads')}
               </p>
@@ -188,7 +196,7 @@ export const ThreadSidebar = defineComponent({
         </ScrollArea>
         <div class="flex items-center gap-[0.45rem] min-h-(--toolbar-height) border-t border-t-line py-[0.2rem] pr-[0.55rem] pl-[0.65rem]">
           <div class="flex flex-1 items-center gap-[0.35rem] min-w-0 text-muted text-inbox-sm" role="status">
-            {inbox.activeWorkspaceId && (
+            {inbox.activeWorkspaceId && inbox.hasActiveBackend && (
               <>
                 <span class={['ms-[0.1rem] me-[0.15rem] size-[0.45rem] flex-none rounded-[50%]', inbox.connection === 'online' ? 'bg-success-text' : 'bg-warning-text']} />
                 {{ online: t('connected'), offline: t('liveDisconnected'), connecting: t('connecting') }[inbox.connection]}

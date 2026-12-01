@@ -23,6 +23,8 @@ Options (override the corresponding environment variable):
 Additional environment variables:
   INBOX_PASSWORD                 Login password (default: stored in the data directory)
   INBOX_CODEX_BIN                Codex executable (default: codex on PATH)
+  INBOX_OPENCODE_BIN             OpenCode executable (default: opencode on PATH)
+  INBOX_DEVIN_BIN                Devin executable (default: devin on PATH)
   INBOX_ATTACHMENT_STORAGE_MIB   Total attachment quota in MiB (default: 1024)`
 
 async function runCli([command, ...args]: string[]) {

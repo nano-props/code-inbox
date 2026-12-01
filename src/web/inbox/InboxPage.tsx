@@ -1,3 +1,4 @@
+import { t } from '#/web/i18n/index.ts'
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showsChat } from '#/web/inbox/inbox-routes.ts'
@@ -54,13 +55,20 @@ export const InboxPage = defineComponent({
           chat: () => (
             <>
               <ThreadToolbar starting={starting.value} onBack={() => void inbox.showThreadList()} />
+              {!starting.value && chatVisible.value && inbox.activeWorkspaceId && inbox.hasActiveBackend &&
+                !inbox.showArchived && inbox.connection === 'offline' && (
+                  <p class="shrink-0 border-b border-warning-border bg-warning-surface px-(--transcript-inset) py-2 text-inbox-sm text-warning-text" role="status">
+                    {t('refreshToSend')}
+                    {(inbox.draft || inbox.draftFiles.length > 0) && <> {t('draftLostOnRefresh')}</>}
+                  </p>
+                )}
               <ChatTranscript
                 starting={starting.value}
                 startupError={startupError.value}
                 retryStartup={chatVisible.value ? retryStartup : undefined}
                 openingThread={typeof router.currentRoute.value.params.threadId === 'string'}
               />
-              {!starting.value && <ChatComposer chatVisible={chatVisible.value} />}
+              {!starting.value && inbox.hasActiveBackend && <ChatComposer chatVisible={chatVisible.value} />}
             </>
           ),
         }}

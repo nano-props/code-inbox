@@ -27,5 +27,10 @@ export async function loadServerConfig() {
     host, port, workspace, dataDir, attachmentStorageBytes, webRoot,
     pinWorkspace: Boolean(workspaceInput),
     loginPassword: env.INBOX_PASSWORD,
+    executables: {
+      codex: env.INBOX_CODEX_BIN || 'codex',
+      opencode: env.INBOX_OPENCODE_BIN || 'opencode',
+      devin: env.INBOX_DEVIN_BIN || 'devin',
+    },
   }
 }

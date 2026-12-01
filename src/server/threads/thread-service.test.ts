@@ -23,10 +23,14 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
   let readError: Error | undefined
   let turnError: Error | undefined
   let turnStarted: (() => void) | undefined
+  let interrupt: (() => void) | undefined
+  let readHistory: ((cursor: unknown) => { data: object[]; nextCursor: string | null }) | undefined
+  const disconnectListeners = new Set<() => void>()
   let lateRejection: ((error: CodexRequestError) => void) | undefined
   let sandbox = { type: 'workspaceWrite' }
   const backend = createCodexBackend({
     listeners,
+    disconnectListeners,
     reply(packet) { replies.push(packet) },
     async request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void) {
       requests.push({ method, params })
@@ -64,12 +68,17 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
         return { thread: { ...thread, id, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
       }
       if (method === 'thread/turns/list') {
-        return { data: [{ ...turn, status: 'completed' }], nextCursor: null } as T
+        return (readHistory?.('cursor' in params ? params.cursor : undefined)
+          ?? { data: [{ ...turn, status: 'completed' }], nextCursor: null }) as T
       }
       if (method === 'thread/list') {
         return { data: [], nextCursor: null } as T
       }
       if (['thread/name/set', 'thread/archive', 'thread/unarchive', 'thread/delete'].includes(method)) {
+        return {} as T
+      }
+      if (method === 'turn/interrupt') {
+        interrupt?.()
         return {} as T
       }
       if (method === 'turn/start') {
@@ -92,9 +101,12 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
     threadService, requests, replies, emit,
     requestMethods: () => requests.map(({ method }) => method),
     failRead: (error: Error) => { readError = error },
+    setHistory: (read: typeof readHistory) => { readHistory = read },
+    disconnect() { for (const listener of disconnectListeners) listener() },
     failTurn: (error: Error | undefined) => { turnError = error },
     rejectLate: (error: CodexRequestError) => lateRejection?.(error),
     onTurnStart: (notify: () => void) => { turnStarted = notify },
+    onInterrupt: (notify: () => void) => { interrupt = notify },
     expectUnmanaged(threadId: string) {
       const id = 'unmanaged'
       const replyCount = replies.length
@@ -169,7 +181,7 @@ test('approvals resolve once and only turn boundaries invalidate the thread list
   const params = { threadId: thread.id, itemId: 'command' }
   emit({ id: 'unmanaged', method: 'item/commandExecution/requestApproval', params: { ...params, threadId: 'external' } })
   emit({ id: 1, method: 'item/commandExecution/requestApproval', params })
-  threadService.decideApproval(thread.cwd, thread.id, '1', true)
+  threadService.decideApproval(thread.cwd, thread.id, '1', 'accept')
   const resolved = threadService.live(thread.id)
   const eventCount = updates.length
   emit({ method: 'serverRequest/resolved', params: { threadId: thread.id, requestId: 1 } })
@@ -241,6 +253,29 @@ test('models and reasoning effort apply to new and resumed threads', async () =>
   expect(requests.at(-1)).toMatchObject({ method: 'turn/start', params: { effort: 'medium' } })
 })
 
+test('an immediate Codex interrupt retries only while the same turn is running', async () => {
+  const { threadService, requests, onInterrupt, emit } = await setup()
+  await threadService.sendMessage(thread.cwd, undefined, 'start a turn')
+  let attempts = 0
+  onInterrupt(() => {
+    if (++attempts === 1) throw new CodexRequestError('no active turn to interrupt')
+  })
+  await threadService.interruptThread(thread.cwd, thread.id)
+  expect(requests.filter(({ method }) => method === 'turn/interrupt')).toEqual([
+    { method: 'turn/interrupt', params: { threadId: thread.id, turnId: turn.id } },
+    { method: 'turn/interrupt', params: { threadId: thread.id, turnId: turn.id } },
+  ])
+
+  onInterrupt(() => {
+    attempts++
+    emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+    throw new CodexRequestError('no active turn to interrupt')
+  })
+  await threadService.interruptThread(thread.cwd, thread.id)
+  expect(attempts).toBe(3)
+  expect(threadService.live(thread.id).turn?.status).toBe('completed')
+})
+
 test('each approval mode sets permissions and can restore the workspace sandbox', async () => {
   const { threadService, requests, emit } = await setup()
   await threadService.sendMessage(thread.cwd, undefined, 'no prompts', [], { approvalPolicy: 'never' })
@@ -293,7 +328,7 @@ test('approvals retain command cwd and file scope even when the patch notificati
       ] },
     },
   })
-  expect(threadService.live(thread.id).approvals).toEqual([
+  expect(threadService.live(thread.id).approvals).toMatchObject([
     { id: '1', kind: 'runCommand', command: 'ls', cwd: '/workspace/subdirectory' },
     { id: '2', kind: 'changeFiles', grantRoot: '/workspace/docs', changes: [
       { path: '/workspace/docs/old.txt', kind: 'update', movePath: '/workspace/docs/new.txt' },
@@ -386,6 +421,38 @@ test('checking an unconfirmed or missing receipt never starts another turn', asy
   failTurn(undefined)
   await threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'third')
   expect(requestMethods().slice(-3)).toEqual(['thread/read', 'thread/resume', 'turn/start'])
+})
+
+test('Codex reconciles an interrupted submission against the native client message ID after restart', async () => {
+  const { threadService, requests, failTurn, setHistory, disconnect } = await setup()
+  failTurn(new Error('Codex App Server exited'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'same input', [], {}, 'receipt')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  expect(requests.at(-1)?.params).toMatchObject({ clientUserMessageId: 'receipt' })
+
+  disconnect()
+  setHistory((cursor) => cursor ? {
+    data: [{ ...turn, id: 'persisted-turn', items: [{ type: 'userMessage', clientId: 'receipt' }] }], nextCursor: null,
+  } : {
+    data: [{ ...turn, id: 'other-turn', items: [{ type: 'userMessage', clientId: 'other' }] }], nextCursor: 'older',
+  })
+  expect(await threadService.messageReceipt(thread.cwd, 'receipt')).toMatchObject({ turnId: 'persisted-turn' })
+  expect(requests.slice(-2).map(({ method }) => method)).toEqual(['thread/turns/list', 'thread/turns/list'])
+})
+
+test('Codex releases an unrecorded submission and its attachment quota after restart', async () => {
+  const { threadService, failTurn, setHistory, disconnect } = await setup()
+  const files = [new File(['contents'], 'receipt.txt')]
+  failTurn(new Error('Codex App Server exited'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'crashed', files, {}, 'undelivered')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  disconnect()
+  setHistory(() => ({ data: [{ ...turn, items: [{ type: 'userMessage', clientId: null }] }], nextCursor: null }))
+  failTurn(undefined)
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'next', files, {}, 'next')).resolves.toMatchObject({ turnId: turn.id })
+  await expect(threadService.messageReceipt(thread.cwd, 'undelivered')).rejects.toMatchObject({ code: 'messageNotAccepted' })
 })
 
 test('a late Codex rejection resolves the receipt and releases the thread', async () => {

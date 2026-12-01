@@ -35,12 +35,15 @@ export function threadRoutes(
   const routes = new Hono()
 
   function requestWorkspace(c: Context) {
-    const selected = registry.get(c.req.query('workspace'))
+    const id = c.req.query('workspace')
+    const selected = id && registry.get(id)
     if (!selected) throw new AppError('workspaceNotFound', 404)
     return selected
   }
 
-  routes.get('/models', async (c) => c.json(await threadService.models(requestWorkspace(c).path, c.req.query('provider'))))
+  routes.get('/models', async (c) => c.json(await threadService.models(
+    requestWorkspace(c).path, c.req.query('provider'), c.req.query('threadId'),
+  )))
   routes.get('/threads', async (c) => c.json(await threadService.listThreads(
     requestWorkspace(c).path, c.req.query('cursor'), c.req.query('archived') === '1',
   )))
@@ -104,10 +107,10 @@ export function threadRoutes(
   }
   routes.post('/threads/:threadId/approval', async (c) => {
     const body = await c.req.json().catch(() => null)
-    if (typeof body?.id !== 'string' || typeof body.accept !== 'boolean') {
+    if (typeof body?.id !== 'string' || typeof body.optionId !== 'string') {
       throw new AppError('invalidApproval')
     }
-    threadService.decideApproval(requestWorkspace(c).path, c.req.param('threadId'), body.id, body.accept)
+    threadService.decideApproval(requestWorkspace(c).path, c.req.param('threadId'), body.id, body.optionId)
     return c.json({ ok: true })
   })
   routes.get(threadEventsPath, (c) => {

@@ -10,10 +10,18 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
 } from 'reka-ui'
 import type { WorkspaceOrderEdge } from '#/shared/workspaces.ts'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
 import { readStorage, storageKeys, writeStorage } from '#/web/browser-storage.ts'
+import { backendIds, backendNames, isBackendId } from '#/shared/backends.ts'
+import { agentIcons } from '#/web/assets/agent-icons/index.ts'
+import { SelectField } from '#/web/components/SelectField.tsx'
 import { WorkspaceFilesDialog } from '#/web/inbox/workspaces/WorkspaceFilesDialog.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
@@ -59,6 +67,13 @@ export const WorkspaceNavigation = defineComponent({
       files.value = undefined
       forgetFilesWorkspace(current.id)
     }, { immediate: true })
+
+    watch(detailsId, (id, _, onCleanup) => {
+      if (!id) return
+      const read = new AbortController()
+      onCleanup(() => read.abort())
+      void inbox.refreshBackendAvailability(read.signal)
+    })
 
     function updateDialog(open: boolean) {
       if (saving.value) return
@@ -218,110 +233,152 @@ export const WorkspaceNavigation = defineComponent({
             </DialogPortal>
           </DialogRoot>
         </div>
-        <ul class="grid gap-[0.15rem]" ref={list}>
-          {inbox.workspaces.map((workspace, index) => (
-            <li class="sidebar-row" key={workspace.id}>
-              <button
-                class={['workspace-row flex w-full min-w-0 min-h-8 items-center gap-[0.55rem] compact:min-h-[2.55rem] py-1 px-[0.55rem] rounded-md text-left text-ui', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
-                type="button"
-                aria-current={inbox.activeWorkspaceId === workspace.id ? 'true' : undefined}
-                aria-description={workspace.displayPath ?? workspace.path}
-                title={workspace.displayPath ?? workspace.path}
-                onClick={() => inbox.switchWorkspace(workspace.id)}
-                onKeydown={(event) => navigateWorkspace(event, index)}
-              >
-                <Folder size={15} aria-hidden="true" />
-                <span class="min-w-0 truncate uppercase">{folderName(workspace.path)}</span>
-              </button>
-              <SidebarActionMenu
-                label={t('workspaceActions', { name: folderName(workspace.path) })}
-                disabled={saving.value}
-                onCloseAutoFocus={(event) => {
-                  if (detailsId.value === workspace.id || files.value?.id === workspace.id) event.preventDefault()
-                }}
-              >
-                <SidebarActionItem
-                  icon={<FolderTree />}
-                  label={t('workspaceFiles')}
-                  onSelect={() => openFiles(workspace.id)}
-                />
-                <SidebarActionItem
-                  icon={<Info />}
-                  label={t('details')}
-                  onSelect={() => (detailsId.value = workspace.id)}
-                />
-                <SidebarActionItem
-                  icon={<ArrowUpToLine />}
-                  label={t('moveWorkspaceFirst')}
-                  disabled={changing.value || index === 0}
-                  onSelect={() => void move(workspace.id, 'first')}
-                />
-                <SidebarActionItem
-                  icon={<ArrowDownToLine />}
-                  label={t('moveWorkspaceLast')}
-                  disabled={changing.value || index === inbox.workspaces.length - 1}
-                  onSelect={() => void move(workspace.id, 'last')}
-                />
-                <SidebarActionItem
-                  icon={<X />}
-                  label={t('closeWorkspace')}
-                  disabled={changing.value}
-                  destructive
-                  onSelect={() => void close(workspace.id, index)}
-                />
-              </SidebarActionMenu>
-              {files.value?.id === workspace.id && (
-                <WorkspaceFilesDialog
-                  workspace={workspace}
-                  name={folderName(workspace.path)}
-                  open={files.value.open}
-                  onClose={() => closeFiles(workspace.id)}
-                  onClosed={() => {
-                    if (files.value?.id !== workspace.id || files.value.open) return
-                    files.value = undefined
-                    workspaceMenu(workspace.id)?.focus()
+        <TooltipProvider delayDuration={350} disableHoverableContent>
+          <ul class="grid gap-[0.15rem]" ref={list}>
+            {inbox.workspaces.map((workspace, index) => {
+              const agent = inbox.workspaceAgent(workspace.id)
+              const agentName = agent && backendNames[agent]
+              const preferredAgent = inbox.workspaceAgentPreference(workspace.id)
+              const displayPath = workspace.displayPath ?? workspace.path
+              return <li class="sidebar-row" key={workspace.id}>
+                <TooltipRoot>
+                  <TooltipTrigger asChild>
+                    <button
+                      class={['workspace-row flex w-full min-w-0 min-h-8 items-center gap-[0.55rem] compact:min-h-[2.55rem] py-1 px-[0.55rem] rounded-md text-left text-ui', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
+                      type="button"
+                      aria-current={inbox.activeWorkspaceId === workspace.id ? 'true' : undefined}
+                      aria-description={[displayPath, agentName && `${t('workspaceAgent')} ${agentName}`].filter(Boolean).join(' · ')}
+                      onClick={() => inbox.switchWorkspace(workspace.id)}
+                      onKeydown={(event) => navigateWorkspace(event, index)}
+                    >
+                      {agent ? (
+                        <span
+                          aria-hidden="true"
+                          class="workspace-agent-icon size-4 bg-current mask-contain mask-center mask-no-repeat"
+                          style={{ maskImage: `url("${agentIcons[agent]}")` }}
+                        />
+                      ) : <Folder size={16} aria-hidden="true" />}
+                      <span class="min-w-0 truncate uppercase">{folderName(workspace.path)}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipPortal>
+                    <TooltipContent
+                      side="bottom"
+                      align="start"
+                      sideOffset={4}
+                      class="pointer-events-none z-12 max-w-[min(22rem,var(--reka-tooltip-content-available-width))] wrap-anywhere rounded-md border border-edge bg-overlay px-2 py-1 text-inbox-xs text-ink shadow-inbox-md"
+                    >
+                      {agentName && <div class="font-semibold">{agentName}</div>}
+                      <div>{displayPath}</div>
+                    </TooltipContent>
+                  </TooltipPortal>
+                </TooltipRoot>
+                <SidebarActionMenu
+                  label={t('workspaceActions', { name: folderName(workspace.path) })}
+                  disabled={saving.value}
+                  onCloseAutoFocus={(event) => {
+                    if (detailsId.value === workspace.id || files.value?.id === workspace.id) event.preventDefault()
                   }}
-                />
-              )}
-              <DialogRoot
-                open={detailsId.value === workspace.id}
-                onUpdate:open={(open) => { if (!open) detailsId.value = undefined }}
-              >
-                <DialogPortal>
-                  <DialogOverlay class="settings-overlay" />
-                  <DialogContent
-                    class="settings"
-                    onCloseAutoFocus={(event) => {
-                      event.preventDefault()
+                >
+                  <SidebarActionItem
+                    icon={<FolderTree />}
+                    label={t('workspaceFiles')}
+                    onSelect={() => openFiles(workspace.id)}
+                  />
+                  <SidebarActionItem
+                    icon={<Info />}
+                    label={t('details')}
+                    onSelect={() => (detailsId.value = workspace.id)}
+                  />
+                  <SidebarActionItem
+                    icon={<ArrowUpToLine />}
+                    label={t('moveWorkspaceFirst')}
+                    disabled={changing.value || index === 0}
+                    onSelect={() => void move(workspace.id, 'first')}
+                  />
+                  <SidebarActionItem
+                    icon={<ArrowDownToLine />}
+                    label={t('moveWorkspaceLast')}
+                    disabled={changing.value || index === inbox.workspaces.length - 1}
+                    onSelect={() => void move(workspace.id, 'last')}
+                  />
+                  <SidebarActionItem
+                    icon={<X />}
+                    label={t('closeWorkspace')}
+                    disabled={changing.value}
+                    destructive
+                    onSelect={() => void close(workspace.id, index)}
+                  />
+                </SidebarActionMenu>
+                {files.value?.id === workspace.id && (
+                  <WorkspaceFilesDialog
+                    workspace={workspace}
+                    name={folderName(workspace.path)}
+                    open={files.value.open}
+                    onClose={() => closeFiles(workspace.id)}
+                    onClosed={() => {
+                      if (files.value?.id !== workspace.id || files.value.open) return
+                      files.value = undefined
                       workspaceMenu(workspace.id)?.focus()
                     }}
-                  >
-                    <header class="settings-heading">
-                      <DialogTitle>{t('workspaceDetails')}</DialogTitle>
-                      <DialogClose asChild>
-                        <button class="icon-button" type="button" aria-label={t('closeWorkspaceDetails')}>
-                          <X size={17} aria-hidden="true" />
-                        </button>
-                      </DialogClose>
-                    </header>
-                    <ScrollArea class="dialog-scroll">
-                      <DialogDescription as="dl" class="grid gap-3 p-[0.85rem] text-ui">
-                        <div>
-                          <dt class="mb-1 text-muted">{t('workspaceName')}</dt>
-                          <dd class="wrap-anywhere">{folderName(workspace.path)}</dd>
+                  />
+                )}
+                <DialogRoot
+                  open={detailsId.value === workspace.id}
+                  onUpdate:open={(open) => { if (!open) detailsId.value = undefined }}
+                >
+                  <DialogPortal>
+                    <DialogOverlay class="settings-overlay" />
+                    <DialogContent
+                      class="settings"
+                      onCloseAutoFocus={(event) => {
+                        event.preventDefault()
+                        workspaceMenu(workspace.id)?.focus()
+                      }}
+                    >
+                      <header class="settings-heading">
+                        <DialogTitle>{t('workspaceDetails')}</DialogTitle>
+                        <DialogClose asChild>
+                          <button class="icon-button" type="button" aria-label={t('closeWorkspaceDetails')}>
+                            <X size={17} aria-hidden="true" />
+                          </button>
+                        </DialogClose>
+                      </header>
+                      <ScrollArea class="dialog-scroll">
+                        <DialogDescription as="dl" class="grid gap-3 p-[0.85rem] text-ui">
+                          <div>
+                            <dt class="mb-1 text-muted">{t('workspaceName')}</dt>
+                            <dd class="wrap-anywhere">{folderName(workspace.path)}</dd>
+                          </div>
+                          <div>
+                            <dt class="mb-1 text-muted">{t('workspaceDirectory')}</dt>
+                            <dd class="wrap-anywhere"><code class="block rounded-md border border-line bg-muted-surface px-[0.55rem] py-[0.42rem] whitespace-pre-wrap" title={workspace.path}>{workspace.displayPath ?? workspace.path}</code></dd>
+                          </div>
+                        </DialogDescription>
+                        <div class="border-t border-line px-[0.85rem] py-1">
+                          <SelectField
+                            id={`workspace-agent-${workspace.id}`}
+                            label={t('workspaceAgent')}
+                            value={preferredAgent ?? ''}
+                            placeholder={t('selectAgent')}
+                            options={backendIds.map((id) => {
+                              const installed = inbox.backendAvailability?.[id] === true
+                              return { id, label: backendNames[id], disabled: !installed, status: installed ? undefined : t('agentNotInstalled') }
+                            })}
+                            onChange={(value) => { if (isBackendId(value)) void inbox.setWorkspaceAgent(workspace.id, value) }}
+                          />
+                          {agentName && preferredAgent !== agent && (
+                            <p class="pb-2 text-inbox-xs text-muted">{t('workspaceAgentFallback', { agent: agentName })}</p>
+                          )}
                         </div>
-                        <div>
-                          <dt class="mb-1 text-muted">{t('workspaceDirectory')}</dt>
-                          <dd class="wrap-anywhere"><code class="block rounded-md border border-line bg-muted-surface px-[0.55rem] py-[0.42rem] whitespace-pre-wrap" title={workspace.path}>{workspace.displayPath ?? workspace.path}</code></dd>
-                        </div>
-                      </DialogDescription>
-                    </ScrollArea>
-                  </DialogContent>
-                </DialogPortal>
-              </DialogRoot>
-            </li>
-          ))}
-        </ul>
+                      </ScrollArea>
+                    </DialogContent>
+                  </DialogPortal>
+                </DialogRoot>
+              </li>
+            })}
+          </ul>
+        </TooltipProvider>
         {rowError.value && <p class="sidebar-action-error" role="alert">{displayError(rowError.value)}</p>}
       </nav>
     )

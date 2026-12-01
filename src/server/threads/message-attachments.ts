@@ -142,3 +142,11 @@ export function messagePreview(preview: string, uploadDir: string) {
   if (!tail.includes(`"path":${pathPrefix}`) && (!partialPath || !pathPrefix.startsWith(partialPath))) return preview
   return preview.slice(0, offset).trimEnd()
 }
+
+export function readAgentAttachmentText(text: string, uploadDir: string) {
+  const offset = text.lastIndexOf(attachmentMarker)
+  if (offset < 0) return { text }
+  const files = parseAttachments(text.slice(offset + attachmentMarker.length))
+  if (!files?.every(({ path }) => isInboxFile(path, uploadDir))) return { text }
+  return { text: text.slice(0, offset), attachments: files.map(({ name }) => attachmentName(name)) }
+}

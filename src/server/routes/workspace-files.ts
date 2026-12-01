@@ -27,8 +27,6 @@ const linuxPathOnly = 0o10000000
 // Darwin's open(2) flag rejects links in intermediate components too.
 const darwinNoFollowAny = 0x20000000
 const fileOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-// Keep any data left by earlier builds out of the file browser.
-const legacyRecoveryDirectory = '.code-inbox-file-recovery'
 
 function filePath(input: unknown, allowRoot = false) {
   if (input === '' && allowRoot) return input
@@ -40,7 +38,7 @@ function filePath(input: unknown, allowRoot = false) {
 }
 
 function internalFileName(name: string) {
-  return name.toLowerCase() === '.git' || name.toLowerCase() === legacyRecoveryDirectory
+  return name.toLowerCase() === '.git'
 }
 
 async function workspaceFile(root: string, path: string, mode: 'directory' | 'read') {
@@ -264,9 +262,6 @@ export function workspaceFileRoutes(getWorkspace: (id: string) => Workspace | un
     const id = c.req.param('workspaceId')
     const workspace = id && getWorkspace(id)
     if (!workspace) throw new AppError('workspaceNotFound', 404)
-    if (workspace.path.split('/').some((name) => name.toLowerCase() === legacyRecoveryDirectory)) {
-      throw new AppError('invalidWorkspaceFile')
-    }
     return workspace.path
   }
   async function requestPath(c: Context, allowRoot = false) {

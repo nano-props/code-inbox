@@ -2,6 +2,9 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import type { ApprovalMode, GenerationOptions, LiveThread, Message, SendOptions, Thread, ThreadAction, ThreadMutation, ThreadEvent } from '#/shared/threads.ts'
+import { hasFinishedTransientTurn } from '#/shared/threads.ts'
+import { backendIds, isBackendId } from '#/shared/backends.ts'
+import type { BackendAvailability, BackendId, ThreadScope } from '#/shared/backends.ts'
 import type { Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/workspaces.ts'
 import { attachmentLimitError, attachmentName } from '#/shared/attachments.ts'
 import { AppError } from '#/shared/errors.ts'
@@ -15,7 +18,13 @@ import { mergeLatest } from '#/web/inbox/history-window.ts'
 import type { HistoryWindow } from '#/web/inbox/history-window.ts'
 
 export const threadTitleFor = (thread: Thread) => thread.name || thread.preview || t('untitledThread')
-const draftKey = (workspaceId: string, threadId: string | null) => workspaceId + '/' + (threadId ?? '')
+const draftKey = (workspaceId: string, backend: BackendId, threadId: string | null) =>
+  workspaceId + '/' + backend + '/' + (threadId ?? '')
+
+function storedBackend(workspaceId: string): BackendId | undefined {
+  const backend = readStorage(storageKeys.workspaceAgent(workspaceId))
+  return isBackendId(backend) ? backend : undefined
+}
 
 interface Draft {
   text: string
@@ -25,13 +34,24 @@ interface Draft {
 }
 
 interface Submission {
-  key: string
   version: number
   streamGeneration: number
   message: Message
   generation?: GenerationOptions
   accepted?: Awaited<ReturnType<typeof api.sendMessage>>
+  pendingThreadId?: string
 }
+
+interface LoadedThreadList {
+  rows: Thread[]
+  cursor: string | null
+  pageCount: number
+  canDelete: boolean
+  canList: boolean
+}
+
+const listCacheLimit = 12
+const listKey = ({ workspaceId, backend }: ThreadScope, list: ThreadList) => workspaceId + '/' + backend + '/' + list
 
 type LoadPhase = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -55,6 +75,15 @@ const isUserMessage = (message: Message) => message.role === 'user' && Boolean(m
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
+  const activeBackend = ref<BackendId>('codex')
+  const workspaceAgentPreferences = shallowReactive(new Map<string, { backend: BackendId; saved: boolean }>())
+  const backendAvailability = shallowRef<BackendAvailability>()
+  const hasActiveBackend = computed(() => Boolean(backendAvailability.value?.[activeBackend.value]))
+  const threadScope = computed<ThreadScope>(() => ({ workspaceId: activeWorkspaceId.value, backend: activeBackend.value }))
+  const loadedLists = new Map<string, LoadedThreadList>()
+  const canArchive = computed(() => hasActiveBackend.value && activeBackend.value === 'codex')
+  const canDelete = ref(false)
+  const canList = ref(true)
   const workspaceApprovalModes = shallowReactive(new Map<string, { mode: ApprovalMode; saved: string | null }>())
   const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value)?.mode ?? 'on-request')
   let currentCatalog: WorkspaceCatalog | undefined
@@ -79,7 +108,7 @@ export const useInbox = defineStore('inbox', () => {
   const turnCursor = computed(() => history.value.nextCursor)
   const live = ref<LiveThread>(emptyLive)
   const drafts = shallowReactive(new Map<string, Draft>())
-  const currentDraftKey = computed(() => draftKey(activeWorkspaceId.value, selectedThreadId.value))
+  const currentDraftKey = computed(() => draftKey(activeWorkspaceId.value, activeBackend.value, selectedThreadId.value))
   const currentDraft = computed(() => drafts.get(currentDraftKey.value) ?? emptyDraft)
   const draft = computed({
     get: () => currentDraft.value.text,
@@ -88,9 +117,10 @@ export const useInbox = defineStore('inbox', () => {
     },
   })
   const draftFiles = computed(() => currentDraft.value.files)
-  const submission = shallowRef<Submission>()
+  const submissions = shallowReactive(new Map<string, Submission>())
+  const submission = computed(() => submissions.get(currentDraftKey.value))
   const acceptedMessages = shallowReactive(new Map<string, { message: Message; turnId: string }>())
-  const draftSending = computed(() => submission.value?.key === currentDraftKey.value)
+  const draftSending = computed(() => Boolean(submission.value))
   const draftGeneration = computed({
     get: () => (draftSending.value ? submission.value?.generation : currentDraft.value.generation) ?? defaultGeneration,
     set: (generation: GenerationOptions) => {
@@ -122,9 +152,9 @@ export const useInbox = defineStore('inbox', () => {
   let streamGeneration = 0
   let evictedLive: LiveThread | undefined
 
-  const active = computed(() => live.value.turn?.status === 'inProgress')
+  const active = computed(() => Boolean(submission.value?.pendingThreadId || live.value.pendingTurn || live.value.turn?.status === 'inProgress'))
   const canSend = computed(() => Boolean(
-    connection.value === 'online' && activeWorkspaceId.value && !showArchived.value
+    connection.value === 'online' && activeWorkspaceId.value && hasActiveBackend.value && !showArchived.value
     && !submission.value && !active.value && !awaitingLiveSync.value
     && (!selectedThreadId.value || threadHistoryPhase.value === 'ready')
     && (draft.value.trim() || draftFiles.value.length),
@@ -132,9 +162,10 @@ export const useInbox = defineStore('inbox', () => {
   const allTurns = computed(() => {
     const turn = live.value.turn
     if (!turn) return turns.value
+    const stored = turns.value.find((entry) => entry.id === turn.id)
     const storedInput = turn.messages.some(isUserMessage)
       ? undefined
-      : turns.value.find((stored) => stored.id === turn.id)?.messages.filter(isUserMessage)
+      : stored?.messages.filter(isUserMessage)
     const current = storedInput?.length ? { ...turn, messages: [...storedInput, ...turn.messages] } : turn
     return byId([...turns.value, current])
   })
@@ -146,7 +177,7 @@ export const useInbox = defineStore('inbox', () => {
   })
   const outgoingMessage = computed(() => {
     const attempt = submission.value
-    if (attempt?.key === currentDraftKey.value && (selectedThreadId.value || attempt.version === navigation.value)) {
+    if (attempt && (selectedThreadId.value || attempt.version === navigation.value || router?.currentRoute.value.name === 'draft')) {
       if (!attempt.accepted || !selectedThreadId.value) {
         const observed = live.value.turnReceiptId === attempt.message.id ? live.value.turn : undefined
         const turn = observed && allTurns.value.find((turn) => turn.id === observed.id)
@@ -183,12 +214,18 @@ export const useInbox = defineStore('inbox', () => {
 
   function acceptLive(state: LiveThread, { rememberPrevious = true, fromSync = false } = {}) {
     if (state.revision < live.value.revision && !(fromSync && awaitingLiveSync.value)) return
+    if (alreadyReplaced(state)) return
     const previous = live.value.turn
-    if (rememberPrevious && previous && previous.status !== 'inProgress' && state.turn && previous.id !== state.turn.id) {
+    if (rememberPrevious && previous && previous.status !== 'inProgress' && state.turn && previous.id !== state.turn.id
+      && !live.value.turnIsTransient) {
       history.value = { ...history.value, turns: byId([...turns.value, previous]) }
     }
     live.value = state
     if (fromSync) awaitingLiveSync.value = false
+  }
+
+  function alreadyReplaced(state: LiveThread) {
+    return hasFinishedTransientTurn(state) && state.revision === live.value.revision && !live.value.turn
   }
 
   function withThreadName(thread: Thread, since: number) {
@@ -204,15 +241,17 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function readList(append = false) {
-    const workspaceId = activeWorkspaceId.value
-    if (!workspaceId) return
+    const scope = threadScope.value
+    const { workspaceId, backend } = scope
+    if (!workspaceId || !backendAvailability.value?.[backend]) return
     if (listJob) {
       pendingListRefresh = true
       return listJob
     }
 
     const { signal } = listReads
-    const archived = showArchived.value
+    const list = listView.value
+    const archived = list === 'archived'
     const revisionAtStart = metadataRevision
     if (threadsPhase.value !== 'ready') threadsPhase.value = 'loading'
     listFailure.value = undefined
@@ -223,8 +262,10 @@ export const useInbox = defineStore('inbox', () => {
         const entries: Thread[] = []
         let pages = 0
         do {
-          const page = await api.listThreads(workspaceId, cursor ?? undefined, archived, signal)
+          const page = await api.listThreads(scope, cursor ?? undefined, archived, signal)
           if (signal.aborted) return
+          canDelete.value = backend === 'codex' || page.canDelete === true
+          canList.value = page.canList !== false
           entries.push(...page.data)
           cursor = page.nextCursor
           pages++
@@ -236,6 +277,11 @@ export const useInbox = defineStore('inbox', () => {
         pageCount = append ? pageCount + pages : pages
         threadCursor.value = cursor
         threadsPhase.value = 'ready'
+        const key = listKey(scope, list)
+        loadedLists.delete(key)
+        loadedLists.set(key, { rows: threads.value, cursor, pageCount, canDelete: canDelete.value, canList: canList.value })
+        const oldest = loadedLists.keys().next()
+        if (loadedLists.size > listCacheLimit && !oldest.done) loadedLists.delete(oldest.value)
       } catch (cause) {
         if (signal.aborted) return
         pendingListRefresh = false
@@ -264,9 +310,8 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function selectThread(id: string | null) {
-    const attempt = submission.value
-    const seed = id && !showArchived.value && attempt?.version === navigation.value
-      && attempt.key === draftKey(activeWorkspaceId.value, null) && attempt.accepted?.thread.id === id
+    const attempt = submissions.get(draftKey(activeWorkspaceId.value, activeBackend.value, null))
+    const seed = id && !showArchived.value && attempt?.version === navigation.value && attempt.accepted?.thread.id === id
       ? attempt.accepted
       : undefined
     const seedLive = attempt?.streamGeneration === streamGeneration ? seed?.live : undefined
@@ -274,7 +319,7 @@ export const useInbox = defineStore('inbox', () => {
     cancelHistoryRead()
     selectedThreadId.value = id
     selectedThread.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
-    if (selectedThread.value) storeSelectedThread(activeWorkspaceId.value, listView.value, selectedThread.value.id)
+    if (selectedThread.value) storeSelectedThread(activeWorkspaceId.value, activeBackend.value, listView.value, selectedThread.value.id)
     live.value = seedLive ?? emptyLive
     awaitingLiveSync.value = false
     evictedLive = undefined
@@ -289,10 +334,10 @@ export const useInbox = defineStore('inbox', () => {
   function goTo(
     workspaceId: string,
     view: InboxView,
-    { replace = false, reportError = true } = {},
+    { replace = false, reportError = true, backend = activeBackend.value }: { replace?: boolean; reportError?: boolean; backend?: BackendId } = {},
   ) {
     if (!router) return
-    const destination = inboxLocation(workspaceId, view)
+    const destination = inboxLocation(workspaceId, backend, view)
     const run = lifecycle
     const result = replace ? router.replace(destination) : router.push(destination)
     return result.catch((cause) => {
@@ -307,7 +352,7 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function openDraft() {
-    if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, 'draft')
+    if (activeWorkspaceId.value && hasActiveBackend.value) return goTo(activeWorkspaceId.value, 'draft')
   }
 
   function showThreadList() {
@@ -322,6 +367,19 @@ export const useInbox = defineStore('inbox', () => {
     if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, archived ? 'archived' : 'active')
   }
 
+  function preferredBackend(workspaceId: string) {
+    const local = workspaceAgentPreferences.get(workspaceId)
+    return local && !local.saved ? local.backend : storedBackend(workspaceId)
+  }
+
+  function availableBackend(workspaceId: string, preferred = preferredBackend(workspaceId)) {
+    return preferred && backendAvailability.value?.[preferred] ? preferred : backendIds.find((id) => backendAvailability.value?.[id])
+  }
+
+  function workspaceAgent(id: string) {
+    return id === activeWorkspaceId.value && hasActiveBackend.value ? activeBackend.value : availableBackend(id)
+  }
+
   function applyRoute(route: RouteLocationNormalizedLoaded, previousRoute?: RouteLocationNormalizedLoaded) {
     if (!currentCatalog) return
     const { defaultId } = currentCatalog
@@ -329,21 +387,30 @@ export const useInbox = defineStore('inbox', () => {
     const thread = typeof route.params.threadId === 'string' ? route.params.threadId : null
     const workspace = workspaces.value.find((entry) => entry.id === requested)
     const workspaceId = workspace?.id ?? defaultId
-    if (!workspaceId) {
+    const requestedBackend = route.params.backend
+    const preferred = isBackendId(requestedBackend) && backendAvailability.value?.[requestedBackend] ? requestedBackend : undefined
+    const backend = availableBackend(workspaceId ?? '', preferred)
+    if (!workspaceId || !backend) {
       listView.value = 'active'
-      if (activeWorkspaceId.value) activateWorkspace('', null)
+      if (activeWorkspaceId.value !== (workspaceId ?? '') || threadsPhase.value !== 'idle') {
+        activateScope(workspaceId ?? '', 'codex', null)
+      }
       if (route.name !== 'home') return goTo('', 'active', { replace: true })
       return
     }
-    if (route.name === 'home' || !workspace) {
-      return goTo(workspaceId, storedThreadView(workspaceId), { replace: true })
+    if (!workspace || requestedBackend !== backend) {
+      return goTo(workspaceId, storedThreadView(workspaceId, backend), { replace: true, backend })
     }
     const list = threadListForRoute(route)
-    storeThreadList(workspaceId, list, thread)
+    if (list === 'archived' && backend !== 'codex') {
+      return goTo(workspaceId, 'active', { replace: true, backend })
+    }
+    storeThreadList(workspaceId, backend, list, thread)
     const listChanged = list !== listView.value
     listView.value = list
-    if (workspaceId !== activeWorkspaceId.value) activateWorkspace(workspaceId, thread)
-    else {
+    if (workspaceId !== activeWorkspaceId.value || backend !== activeBackend.value || threadsPhase.value === 'idle') {
+      activateScope(workspaceId, backend, thread)
+    } else {
       if (listChanged) resetList()
       const draftViewChanged = previousRoute && (route.name === 'draft') !== (previousRoute.name === 'draft')
       if (listChanged || thread !== selectedThreadId.value || (!thread && draftViewChanged)) selectThread(thread)
@@ -360,10 +427,13 @@ export const useInbox = defineStore('inbox', () => {
 
   function resetList() {
     cancelListReads()
-    pageCount = 1
-    threads.value = []
-    threadCursor.value = null
-    threadsPhase.value = activeWorkspaceId.value ? 'loading' : 'idle'
+    const cached = hasActiveBackend.value ? loadedLists.get(listKey(threadScope.value, listView.value)) : undefined
+    pageCount = cached?.pageCount ?? 1
+    threads.value = cached?.rows ?? []
+    threadCursor.value = cached?.cursor ?? null
+    canDelete.value = canArchive.value || Boolean(cached?.canDelete)
+    canList.value = cached?.canList ?? true
+    threadsPhase.value = !hasActiveBackend.value || !activeWorkspaceId.value ? 'idle' : cached ? 'ready' : 'loading'
     listFailure.value = undefined
     void refreshThreadList()
   }
@@ -375,7 +445,7 @@ export const useInbox = defineStore('inbox', () => {
     // A persisted choice can be restored on load. An open tab must opt into an elevation itself.
     const mode = current && storedMode === 'full-access' ? current.mode : storedMode
     workspaceApprovalModes.set(id, { mode, saved })
-    if (mode !== storedMode && id === activeWorkspaceId.value) error.value = new AppError('approvalModeChanged')
+    if (mode !== storedMode && id === activeWorkspaceId.value && activeBackend.value === 'codex') error.value = new AppError('approvalModeChanged')
     return mode
   }
 
@@ -393,15 +463,21 @@ export const useInbox = defineStore('inbox', () => {
     if (id && workspaceApprovalModes.has(id)) applyStoredApprovalMode(id, event.newValue)
   }
 
-  function activateWorkspace(id: string, thread: string | null) {
+  function rememberWorkspaceAgent(workspaceId: string, backend: BackendId) {
+    const saved = writeStorage(storageKeys.workspaceAgent(workspaceId), backend)
+    workspaceAgentPreferences.set(workspaceId, { backend, saved })
+  }
+
+  function activateScope(id: string, backend: BackendId, thread: string | null) {
     if (id) syncApprovalMode(id)
     activeWorkspaceId.value = id
+    activeBackend.value = backend
     writeStorage(storageKeys.activeWorkspace, id || null)
     ++streamGeneration
     resetThreadMutations()
     disconnectEvents()
     connection.value = 'connecting'
-    if (id) openEventStream(id)
+    if (id && hasActiveBackend.value) openEventStream(id, backend)
     resetList()
     selectThread(thread)
   }
@@ -411,7 +487,23 @@ export const useInbox = defineStore('inbox', () => {
     // A duplicate navigation cancels an earlier workspace switch that has yet to commit.
     const route = router.currentRoute.value
     if (route.params.workspaceId === id) return router.push(route.fullPath)
-    return goTo(id, storedThreadView(id))
+    return openWorkspace(id)
+  }
+
+  function openWorkspace(id: string, replace = false) {
+    const backend = availableBackend(id)
+    if (id && backend) return goTo(id, storedThreadView(id, backend), { replace, backend })
+    if (id) activateScope(id, 'codex', null)
+    return goTo('', 'active', { replace })
+  }
+
+  function setWorkspaceAgent(workspaceId: string, backend: BackendId) {
+    if (!router || !backendAvailability.value?.[backend] || !workspaces.value.some(({ id }) => id === workspaceId)) return
+    rememberWorkspaceAgent(workspaceId, backend)
+    if (workspaceId !== activeWorkspaceId.value) return
+    const route = router.currentRoute.value
+    if (route.params.backend === backend) return router.push(route.fullPath)
+    return goTo(workspaceId, storedThreadView(workspaceId, backend), { backend })
   }
 
   async function addWorkspace(path: string) {
@@ -427,7 +519,7 @@ export const useInbox = defineStore('inbox', () => {
     workspaces.value = catalog.workspaces
     currentCatalog = catalog
     const open = new Set(catalog.workspaces.map((entry) => entry.id))
-    for (const entries of [drafts, acceptedMessages]) {
+    for (const entries of [drafts, acceptedMessages, loadedLists, submissions]) {
       for (const key of entries.keys()) {
         if (!open.has(key.slice(0, key.indexOf('/')))) entries.delete(key)
       }
@@ -436,7 +528,11 @@ export const useInbox = defineStore('inbox', () => {
       if (open.has(id)) continue
       workspaceApprovalModes.delete(id)
       writeStorage(storageKeys.approvalMode(id), null)
-      writeStorage(storageKeys.threadNavigation(id), null)
+      workspaceAgentPreferences.delete(id)
+      writeStorage(storageKeys.workspaceAgent(id), null)
+      for (const backend of backendIds) {
+        writeStorage(storageKeys.threadNavigation(id, backend), null)
+      }
       writeStorage(storageKeys.workspaceFileTree(id), null)
     }
     for (const { id } of catalog.workspaces) {
@@ -471,7 +567,7 @@ export const useInbox = defineStore('inbox', () => {
     const next = previous.slice(index + 1).find((workspace) => remaining.has(workspace.id))
       ?? previous.slice(0, index).reverse().find((workspace) => remaining.has(workspace.id))
     const nextId = next?.id ?? catalog.defaultId ?? ''
-    void goTo(nextId, storedThreadView(nextId), { replace: true })
+    void openWorkspace(nextId, true)
   }
 
   async function moveWorkspace(id: string, edge: WorkspaceOrderEdge) {
@@ -487,7 +583,7 @@ export const useInbox = defineStore('inbox', () => {
     const version = navigation.value
     loadingEarlierTurns.value = true
     try {
-      const earlier = await api.getThreadHistory(activeWorkspaceId.value, id, cursor)
+      const earlier = await api.getThreadHistory(threadScope.value, id, cursor)
       if (version !== navigation.value || cursor !== turnCursor.value) return
       history.value = {
         turns: byId([...earlier.turns.toReversed(), ...turns.value]),
@@ -524,11 +620,12 @@ export const useInbox = defineStore('inbox', () => {
     const text = original.text.trim()
     const files = original.files
     const id = selectedThreadId.value
-    const workspaceId = activeWorkspaceId.value
+    const scope = threadScope.value
+    const { workspaceId, backend } = scope
     const previousReceipt = original.receipt
     const retry = previousReceipt?.text === text && previousReceipt.files === files
     const receipt = retry ? previousReceipt.id : newMessageReceipt()
-    const mode = syncApprovalMode(workspaceId)
+    const mode = backend === 'codex' ? syncApprovalMode(workspaceId) : 'on-request'
     const options: SendOptions = {
       ...original.generation,
       approvalPolicy: mode === 'full-access' ? 'never' : mode,
@@ -536,35 +633,35 @@ export const useInbox = defineStore('inbox', () => {
     }
     const run = lifecycle
     const attempt: Submission = {
-      key, version: navigation.value, streamGeneration,
+      version: navigation.value, streamGeneration,
       message: { id: receipt, role: 'user', text, attachments: files.map((file) => attachmentName(file.name)) },
       generation: original.generation,
     }
-    submission.value = attempt
+    submissions.set(key, attempt)
     drafts.delete(key)
     error.value = null
     try {
       const result = await (retry
-        ? api.messageReceipt(workspaceId, receipt)
-        : api.sendMessage(workspaceId, text, id ?? undefined, files, options, receipt))
-      if (run !== lifecycle) return
+        ? api.messageReceipt(scope, receipt)
+        : api.sendMessage(scope, text, id ?? undefined, files, options, receipt))
+      if (run !== lifecycle || submissions.get(key)?.message.id !== receipt) return
       const { turnId } = result
-      if (turnId && workspaces.value.some((entry) => entry.id === workspaceId)) {
-        acceptedMessages.set(draftKey(workspaceId, result.thread.id), { message: attempt.message, turnId })
+      if (backend === 'codex') {
+        acceptedMessages.set(draftKey(workspaceId, backend, result.thread.id), { message: attempt.message, turnId })
       }
-      submission.value = { ...attempt, accepted: result }
+      submissions.set(key, { ...attempt, accepted: result })
       if (
         !id &&
-        workspaceId === activeWorkspaceId.value &&
+        workspaceId === activeWorkspaceId.value && backend === activeBackend.value &&
         !showArchived.value &&
         !threads.value.some((thread) => thread.id === result.thread.id)
       ) {
         threads.value = [withThreadName(result.thread, 0), ...threads.value]
       }
-      if (workspaceId === activeWorkspaceId.value && connection.value !== 'online') void refreshThreadList()
+      if (workspaceId === activeWorkspaceId.value && backend === activeBackend.value && connection.value !== 'online') void refreshThreadList()
       if (attempt.version === navigation.value) {
         if (!id) {
-          await goTo(workspaceId, { threadId: result.thread.id, list: 'active' }, { replace: true })
+          await goTo(workspaceId, { threadId: result.thread.id, list: 'active' }, { replace: true, backend })
         } else {
           if (selectedThread.value) {
             selectedThread.value = {
@@ -577,7 +674,7 @@ export const useInbox = defineStore('inbox', () => {
         }
       }
     } catch (cause) {
-      if (run === lifecycle && workspaces.value.some((entry) => entry.id === workspaceId)) {
+      if (run === lifecycle && submissions.get(key)?.message.id === receipt) {
         const failure = asError(cause)
         const unknown = failure instanceof AppError && failure.code === 'messageDeliveryUnknown'
         const draftReceipt = unknown ? { id: receipt, text, files } : retry ? undefined : previousReceipt
@@ -585,7 +682,7 @@ export const useInbox = defineStore('inbox', () => {
         if (currentDraftKey.value === key) error.value = failure
       }
     } finally {
-      if (run === lifecycle) submission.value = undefined
+      if (run === lifecycle && submissions.get(key)?.message.id === receipt) submissions.delete(key)
     }
   }
 
@@ -597,31 +694,33 @@ export const useInbox = defineStore('inbox', () => {
   async function refreshThreadHistory() {
     const id = selectedThreadId.value
     if (!id) return
-    const workspaceId = activeWorkspaceId.value
+    const scope = threadScope.value
+    const { workspaceId, backend } = scope
     historyRead?.abort()
     const read = new AbortController()
     historyRead = read
     const { signal } = read
     const revision = live.value.revision
+    const replacingTransient = hasFinishedTransientTurn(live.value)
     const metadataAtStart = metadataRevision
     if (threadHistoryPhase.value === 'error') threadHistoryPhase.value = 'loading'
     threadHistoryError.value = null
     try {
-      const result = await api.getThreadHistory(workspaceId, id, undefined, signal)
+      const result = await api.getThreadHistory(scope, id, undefined, signal)
       if (signal.aborted) return
       const placement = threadPlacements.get(id)
       const action = placement && placement.revision > metadataAtStart ? placement.action : undefined
       if (action === 'delete') return
       const archived = action ? action === 'archive' : result.archived
       if (archived !== showArchived.value) {
-        forgetStoredThread(workspaceId, id, listView.value)
+        forgetStoredThread(workspaceId, backend, id, listView.value)
         const failure = await goTo(workspaceId, listView.value, {
           replace: true, reportError: false,
         })
         if (!signal.aborted && failure) throw failure
         return
       }
-      if (!selectedThread.value) storeSelectedThread(workspaceId, listView.value, id)
+      if (!selectedThread.value) storeSelectedThread(workspaceId, backend, listView.value, id)
       const snapshot = evictedLive && !result.live.turn && result.live.revision < evictedLive.revision
         ? evictedLive : result.live
       evictedLive = undefined
@@ -631,12 +730,19 @@ export const useInbox = defineStore('inbox', () => {
         !awaitingLiveSync.value && (live.value.revision > revision || live.value.revision > snapshot.revision),
       )
       selectedThread.value = withThreadName(result.thread, metadataAtStart)
-      acceptLive(snapshot, { rememberPrevious: false, fromSync: true })
+      const liveAfterReplay = replacingTransient && !awaitingLiveSync.value && !snapshot.turn && snapshot.revision < revision
+        ? { ...snapshot, revision } : snapshot
+      acceptLive(liveAfterReplay, { rememberPrevious: false, fromSync: true })
       threadHistoryPhase.value = 'ready'
+      if (hasFinishedTransientTurn(live.value) && live.value.revision === snapshot.revision) void refreshThreadHistory()
     } catch (cause) {
       if (signal.aborted) return
+      if (hasFinishedTransientTurn(live.value)) {
+        threadHistoryError.value = asError(cause)
+        return
+      }
       if (cause instanceof AppError && (cause.code === 'wrongWorkspace' || cause.code === 'threadNotFound')
-        && forgetStoredThread(workspaceId, id, listView.value)) {
+        && forgetStoredThread(workspaceId, backend, id, listView.value)) {
         const failure = await goTo(workspaceId, listView.value, { replace: true, reportError: false })
         if (signal.aborted || !failure) return
       }
@@ -652,17 +758,28 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function applyLiveSnapshot(threadId: string, snapshot: LiveThread) {
+    const draft = draftKey(activeWorkspaceId.value, activeBackend.value, null)
+    const attempt = submissions.get(draft)
+    if (attempt && !attempt.accepted) {
+      if (snapshot.pendingTurn?.receiptId === attempt.message.id) {
+        submissions.set(draft, { ...attempt, pendingThreadId: threadId })
+      } else if (attempt.pendingThreadId === threadId) {
+        submissions.set(draft, { ...attempt, pendingThreadId: undefined })
+      }
+    }
     const latestRevision = Math.max(live.value.revision, evictedLive?.revision ?? 0)
-    if (threadId !== selectedThreadId.value || (!awaitingLiveSync.value && snapshot.revision < latestRevision)) return
+    if (threadId !== selectedThreadId.value || (!awaitingLiveSync.value && snapshot.revision < latestRevision) || alreadyReplaced(snapshot)) return
 
     const previous = live.value.turn
+    const finished = hasFinishedTransientTurn(snapshot)
+      && (previous?.id !== snapshot.turn?.id || previous?.status === 'inProgress')
     // Keep the visible turn until history supplies its replacement.
-    evictedLive = !snapshot.turn && previous ? snapshot : undefined
+    evictedLive = !snapshot.turn && !snapshot.pendingTurn && previous ? snapshot : undefined
     if (!evictedLive) {
       acceptLive(snapshot, { fromSync: true })
       if (!loadingThreadHistory.value && threadHistoryPhase.value === 'ready') threadHistoryError.value = null
     }
-    if (!snapshot.turn || (previous?.status === 'inProgress' && previous.id !== snapshot.turn.id)) {
+    if (finished || (!snapshot.turn && !snapshot.pendingTurn) || (previous?.status === 'inProgress' && previous.id !== snapshot.turn?.id)) {
       void refreshThreadHistory()
     }
   }
@@ -683,8 +800,8 @@ export const useInbox = defineStore('inbox', () => {
     stream?.close()
   }
 
-  function openEventStream(workspaceId: string, canRetry = true) {
-    const stream = api.subscribeToThreadEvents(workspaceId)
+  function openEventStream(workspaceId: string, backend: BackendId, canRetry = true) {
+    const stream = api.subscribeToThreadEvents({ workspaceId, backend })
     events = stream
     let openedAt: number | undefined
 
@@ -699,7 +816,7 @@ export const useInbox = defineStore('inbox', () => {
       if (canRetry || (openedAt !== undefined && Date.now() - openedAt >= stableEventConnection)) {
         eventRetry = setTimeout(() => {
           eventRetry = undefined
-          openEventStream(workspaceId, false)
+          openEventStream(workspaceId, backend, false)
         }, eventRetryDelay)
       }
       checkEventWorkspace(workspaceId)
@@ -778,7 +895,7 @@ export const useInbox = defineStore('inbox', () => {
 
     if ((threadPlacements.get(threadId)?.revision ?? 0) >= revision) return
     threadPlacements.set(threadId, mutation)
-    clearMovedThread(activeWorkspaceId.value, threadId, mutation.action)
+    clearMovedThread(activeWorkspaceId.value, activeBackend.value, threadId, mutation.action)
     const entersList = mutation.action === (showArchived.value ? 'archive' : 'unarchive')
     if (!entersList) {
       threads.value = threads.value.filter((thread) => thread.id !== threadId)
@@ -794,39 +911,41 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   async function changeThread(id: string, action: ThreadAction) {
-    const workspaceId = activeWorkspaceId.value
+    const scope = threadScope.value
+    const { workspaceId, backend } = scope
     const run = lifecycle
     const generation = streamGeneration
-    const mutation = await api.changeThread(workspaceId, id, action)
+    const mutation = await api.changeThread(scope, id, action)
     if (run !== lifecycle) return
-    const sameWorkspace = workspaceId === activeWorkspaceId.value
-    if (sameWorkspace && canApplyMutationResponse(generation)) {
+    const sameScope = workspaceId === activeWorkspaceId.value && backend === activeBackend.value
+    if (sameScope && canApplyMutationResponse(generation)) {
       applyThreadMutation(mutation)
       return
     }
-    clearMovedThread(workspaceId, id, action)
-    if (!sameWorkspace) return
+    clearMovedThread(workspaceId, backend, id, action)
+    if (!sameScope) return
     void refreshThreadList()
     if (id !== selectedThreadId.value) return
     if (action === 'delete') void goTo(workspaceId, listView.value, { replace: true })
     else void refreshThreadHistory()
   }
 
-  function clearMovedThread(workspaceId: string, id: string, action: ThreadAction) {
-    if (action !== 'unarchive') forgetStoredThread(workspaceId, id, 'active')
-    if (action !== 'archive') forgetStoredThread(workspaceId, id, 'archived')
+  function clearMovedThread(workspaceId: string, backend: BackendId, id: string, action: ThreadAction) {
+    if (action !== 'unarchive') forgetStoredThread(workspaceId, backend, id, 'active')
+    if (action !== 'archive') forgetStoredThread(workspaceId, backend, id, 'archived')
     if (action !== 'delete') return
-    const key = draftKey(workspaceId, id)
+    const key = draftKey(workspaceId, backend, id)
     drafts.delete(key)
     acceptedMessages.delete(key)
   }
 
   async function act(action: () => Promise<unknown>) {
+    const version = navigation.value
     error.value = null
     try {
       await action()
     } catch (cause) {
-      error.value = asError(cause)
+      if (version === navigation.value) error.value = asError(cause)
     }
   }
 
@@ -848,8 +967,9 @@ export const useInbox = defineStore('inbox', () => {
     catalogPhase.value = 'loading'
     catalogError.value = null
     try {
-      const catalog = await api.workspaces(read.signal)
+      const [catalog, installed] = await Promise.all([api.workspaces(read.signal), api.backendAvailability(read.signal)])
       if (run !== lifecycle) return
+      backendAvailability.value = installed
       updateCatalog(catalog)
       const route = appRouter.currentRoute.value
       const failure = await applyRoute(route)
@@ -862,6 +982,21 @@ export const useInbox = defineStore('inbox', () => {
       catalogPhase.value = 'error'
     } finally {
       if (catalogRead === read) catalogRead = undefined
+    }
+  }
+
+  async function refreshBackendAvailability(signal: AbortSignal) {
+    const run = lifecycle
+    try {
+      const installed = await api.backendAvailability(signal)
+      if (signal.aborted || run !== lifecycle || !router) return
+      const wasAvailable = hasActiveBackend.value
+      backendAvailability.value = installed
+      if (wasAvailable !== hasActiveBackend.value || router.currentRoute.value.name === 'home') {
+        await applyRoute(router.currentRoute.value)
+      }
+    } catch {
+      // Keep the last known installation status if the refresh fails.
     }
   }
 
@@ -879,7 +1014,12 @@ export const useInbox = defineStore('inbox', () => {
     if (typeof window !== 'undefined') window.removeEventListener('storage', syncApprovalStorage)
     router = undefined
     activeWorkspaceId.value = ''
+    activeBackend.value = 'codex'
+    backendAvailability.value = undefined
+    canDelete.value = false
+    canList.value = true
     workspaceApprovalModes.clear()
+    workspaceAgentPreferences.clear()
     currentCatalog = undefined
     catalogPhase.value = 'idle'
     catalogError.value = null
@@ -894,9 +1034,10 @@ export const useInbox = defineStore('inbox', () => {
     live.value = emptyLive
     awaitingLiveSync.value = false
     evictedLive = undefined
+    loadedLists.clear()
     drafts.clear()
     acceptedMessages.clear()
-    submission.value = undefined
+    submissions.clear()
     threadHistoryPhase.value = 'idle'
     threadHistoryError.value = null
     loadingEarlierTurns.value = false
@@ -918,13 +1059,14 @@ export const useInbox = defineStore('inbox', () => {
   async function renameThread(title: string) {
     const id = selectedThreadId.value
     if (!id || !title.trim()) return false
-    const workspaceId = activeWorkspaceId.value
+    const scope = threadScope.value
+    const version = navigation.value
     const run = lifecycle
     const generation = streamGeneration
     const name = title.trim()
     try {
-      const mutation = await api.renameThread(workspaceId, id, name)
-      if (run === lifecycle && workspaceId === activeWorkspaceId.value) {
+      const mutation = await api.renameThread(scope, id, name)
+      if (run === lifecycle && scope === threadScope.value) {
         if (canApplyMutationResponse(generation)) applyThreadMutation(mutation)
         else {
           void refreshThreadList()
@@ -933,19 +1075,19 @@ export const useInbox = defineStore('inbox', () => {
       }
       return true
     } catch (cause) {
-      error.value = asError(cause)
+      if (version === navigation.value) error.value = asError(cause)
       return false
     }
   }
 
   function interruptThread() {
-    const id = selectedThreadId.value
-    if (id) return act(() => api.interruptThread(activeWorkspaceId.value, id))
+    const id = selectedThreadId.value ?? submission.value?.pendingThreadId
+    if (id) return act(() => api.interruptThread(threadScope.value, id))
   }
 
-  function decideApproval(approvalId: string, accept: boolean) {
+  function decideApproval(approvalId: string, optionId: string) {
     const id = selectedThreadId.value
-    if (id) return act(() => api.decideApproval(activeWorkspaceId.value, id, approvalId, accept))
+    if (id) return act(() => api.decideApproval(threadScope.value, id, approvalId, optionId))
   }
 
   return {
@@ -955,6 +1097,17 @@ export const useInbox = defineStore('inbox', () => {
     catalogError,
     loadWorkspaces,
     activeWorkspaceId,
+    activeBackend,
+    backendAvailability,
+    hasActiveBackend,
+    refreshBackendAvailability,
+    threadScope,
+    canArchive,
+    canDelete,
+    canList,
+    workspaceAgent,
+    workspaceAgentPreference: (id: string) => preferredBackend(id) ?? workspaceAgent(id),
+    setWorkspaceAgent,
     approvalMode,
     setApprovalMode,
     addWorkspace,

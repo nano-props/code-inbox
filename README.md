@@ -1,10 +1,11 @@
 # Code Inbox
 
-Codex, right in your browser. Switch workspaces and pick up where you left off.
+Codex, OpenCode, and Devin in your browser. Switch workspaces and pick up where you left off.
 
 ## Quick start
 
-Code Inbox runs on Linux and macOS. Install Bun 1.4.5 or later and a recent Codex CLI, then run `codex login`.
+Code Inbox runs on Linux and macOS. Install Bun 1.4.5 or later and the agent CLI you want to use. Sign in on the server with
+`codex login`, `opencode auth login`, or the Devin CLI sign-in flow.
 
 ```sh
 bun install

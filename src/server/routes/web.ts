@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Hono } from 'hono'
 import { getMimeType } from 'hono/utils/mime'
+import { isBackendId } from '#/shared/backends.ts'
 import { inboxPaths } from '#/shared/web-routes.ts'
 
 export function webRoutes(webRoot: string) {
@@ -18,6 +19,7 @@ export function webRoutes(webRoot: string) {
 
   for (const path of Object.values(inboxPaths)) {
     routes.get(path, async (c) => {
+      if (path !== inboxPaths.home && !isBackendId(c.req.param('backend'))) return c.notFound()
       const file = await readWebFile('index.html')
       return file ? c.html(file.toString('utf8')) : c.text('Build the frontend with bun run build:web', 503)
     })

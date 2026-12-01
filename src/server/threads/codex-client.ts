@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline'
 import { execa } from 'execa'
+import { agentExecutable, lazyAgentProcess } from '#/server/threads/agent-process.ts'
 import { readPackageMetadata } from '#/server/startup/build-info.ts'
 
 interface Packet {
@@ -18,8 +19,8 @@ interface PendingRequest {
 
 export class CodexRequestError extends Error {}
 
-export function startCodex(cwd: string) {
-  const child = execa(process.env.INBOX_CODEX_BIN || 'codex', ['app-server', '--listen', 'stdio://'], {
+function startCodexProcess(cwd: string, executable: string, listeners: Set<(message: Packet) => void>) {
+  const child = execa(agentExecutable(executable, cwd), ['app-server', '--listen', 'stdio://'], {
     cwd,
     stdin: 'pipe',
     stdout: 'pipe',
@@ -30,7 +31,6 @@ export function startCodex(cwd: string) {
   })
   const pending = new Map<number, PendingRequest>()
   const lateRejections = new Map<number, (error: CodexRequestError) => void>()
-  const listeners = new Set<(message: Packet) => void>()
   let nextId = 0
   let closed = false
 
@@ -120,7 +120,28 @@ export function startCodex(cwd: string) {
     await done
   }
 
-  return { request, initialize, stop, done, listeners, reply: write }
+  return { request, ready: initialize(), stop, done, reply: write }
 }
 
-export type Codex = ReturnType<typeof startCodex>
+export function createCodexClient(cwd: string, executable: string) {
+  const listeners = new Set<(message: Packet) => void>()
+  const disconnectListeners = new Set<() => void>()
+  const process = lazyAgentProcess(
+    () => startCodexProcess(cwd, executable, listeners),
+    () => { for (const listener of disconnectListeners) listener() },
+  )
+
+  return {
+    listeners,
+    disconnectListeners,
+    async request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void) {
+      return (await process.get()).request<T>(method, params, onLateRejection)
+    },
+    reply(packet: Packet) {
+      process.current()?.reply(packet)
+    },
+    stop: process.stop,
+  }
+}
+
+export type Codex = ReturnType<typeof createCodexClient>

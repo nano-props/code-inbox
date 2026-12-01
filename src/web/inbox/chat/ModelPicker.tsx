@@ -32,6 +32,9 @@ export const ModelPicker = defineComponent({
     const retry = ref(0)
     const isNew = computed(() => !inbox.selectedThreadId)
     const provider = computed(() => isNew.value ? undefined : inbox.selectedThread?.modelProvider)
+    const sessionId = computed(() => inbox.activeBackend === 'codex' ? undefined : inbox.selectedThreadId ?? undefined)
+    const sessionModel = computed(() => sessionId.value ? inbox.selectedThread?.model : undefined)
+    const canRead = computed(() => !sessionId.value || Boolean(inbox.selectedThread))
     const currentModel = computed(() => isNew.value ? catalog.value?.defaultModel : inbox.selectedThread?.model)
     const plannedModel = computed(() => inbox.draftGeneration.model ?? currentModel.value)
     const plannedOption = computed(() => catalog.value?.models.find((entry) => entry.model === plannedModel.value))
@@ -60,17 +63,17 @@ export const ModelPicker = defineComponent({
 
     watch(() => inbox.navigation, () => { open.value = false }, { flush: 'sync' })
 
-    watch([() => inbox.activeWorkspaceId, provider, retry], async ([workspace, modelProvider], [previousWorkspace, previousProvider], onCleanup) => {
-      if (workspace !== previousWorkspace || modelProvider !== previousProvider) {
+    watch([() => inbox.activeWorkspaceId, () => inbox.activeBackend, sessionId, provider, sessionModel, canRead, retry], async ([workspace, backend, threadId, modelProvider], [previousWorkspace, previousBackend, previousThread, previousProvider], onCleanup) => {
+      if (workspace !== previousWorkspace || backend !== previousBackend || threadId !== previousThread || modelProvider !== previousProvider) {
         catalog.value = undefined
       }
       failed.value = false
-      loading.value = Boolean(workspace)
-      if (!workspace) return
+      loading.value = Boolean(workspace && canRead.value)
+      if (!loading.value) return
       const controller = new AbortController()
       onCleanup(() => controller.abort())
       try {
-        const result = await api.models(workspace, modelProvider, controller.signal)
+        const result = await api.models({ workspaceId: workspace, backend }, modelProvider, controller.signal, threadId)
         if (!controller.signal.aborted) catalog.value = result
       } catch {
         if (!controller.signal.aborted) failed.value = true
@@ -101,7 +104,7 @@ export const ModelPicker = defineComponent({
       }
     }
 
-    return () => (
+    return () => (inbox.activeBackend === 'codex' || catalog.value?.models.length || failed.value) ? (
       <DropdownMenuRoot open={open.value} onUpdate:open={(value) => { open.value = value }}>
         <DropdownMenuTrigger asChild>
           <button
@@ -167,6 +170,6 @@ export const ModelPicker = defineComponent({
           </DropdownMenuContent>
         </DropdownMenuPortal>
       </DropdownMenuRoot>
-    )
+    ) : null
   },
 })

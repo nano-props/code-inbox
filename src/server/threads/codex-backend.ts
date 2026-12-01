@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import type { Approval, Message, ModelCatalog, ModelOption, Page, PlanStep, Thread, ThreadAction, Turn } from '#/shared/threads.ts'
 import { AppError } from '#/shared/errors.ts'
 import { activityFromItems, readActivityItem, readFileChanges } from '#/server/threads/codex-activity.ts'
@@ -9,8 +10,11 @@ import type { TextElement } from '#/server/threads/message-attachments.ts'
 import { TurnStartRejected } from '#/server/threads/thread-backend.ts'
 import type { StartTurn, ThreadBackend, TurnSnapshot } from '#/server/threads/thread-backend.ts'
 
+type CodexThread = Omit<Thread, 'backend' | 'canOpen'>
+
 interface CodexItem extends CodexActivityItem {
   text?: string
+  clientId?: string | null
   content?: { type: string; text?: string; text_elements?: TextElement[] }[]
 }
 
@@ -56,9 +60,9 @@ function chatMessage(item: CodexItem): Message | undefined {
   }
 }
 
-function threadSummary({ id, name, preview, cwd, updatedAt, model, modelProvider, reasoningEffort }: Thread, uploadDir: string): Thread {
+function threadSummary({ id, name, preview, cwd, updatedAt, model, modelProvider, reasoningEffort }: CodexThread, uploadDir: string): Thread {
   return {
-    id, name, preview: messagePreview(preview, uploadDir), cwd, updatedAt,
+    backend: 'codex', id, name, preview: messagePreview(preview, uploadDir), cwd, updatedAt,
     ...(model && { model }), ...(modelProvider && { modelProvider }),
     ...(reasoningEffort && { reasoningEffort }),
   }
@@ -88,7 +92,12 @@ const placementChanges = new Map<string, ThreadAction>([
   ['thread/deleted', 'delete'],
 ])
 
-export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 'reply'>, uploadDir: string): ThreadBackend {
+function isMissingThread(error: unknown) {
+  return error instanceof CodexRequestError &&
+    (error.message.startsWith('thread not loaded: ') || error.message.startsWith('invalid thread id: '))
+}
+
+export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 'reply' | 'disconnectListeners'>, uploadDir: string): ThreadBackend {
   async function workspaceSandboxPolicy(workspace: string) {
     const { config } = await codex.request<{
       config: {
@@ -110,15 +119,22 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
     }
   }
 
+  function readTurns(threadId: string, cursor?: string) {
+    return codex.request<Page<CodexTurn>>('thread/turns/list', {
+      threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
+    })
+  }
+
   async function isArchived(workspace: string, threadId: string) {
-    const { data } = await codex.request<Page<Thread>>('thread/list', {
+    const { data } = await codex.request<Page<CodexThread>>('thread/list', {
       cwd: workspace, includedThreadIds: [threadId], modelProviders: [], archived: true, limit: 1,
     })
     return data.some((thread) => thread.id === threadId)
   }
 
   return {
-    listen(isManaged, listener) {
+    listen(isManaged, listener, onDisconnect) {
+      codex.disconnectListeners.add(onDisconnect)
       codex.listeners.add(({ method, params, id }) => {
         const event = params as {
           threadId?: string
@@ -140,7 +156,10 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
         if (id !== undefined && method) {
           const reject = () => codex.reply({ id, error: { code: -32601, message: 'This request is unavailable in code-inbox' } })
           if (!event || !threadId || !isManaged(threadId)) return reject()
-          const common = { id: JSON.stringify(id), reason: event.reason ?? undefined }
+          const common = {
+            id: JSON.stringify(id), reason: event.reason ?? undefined,
+            options: [{ id: 'decline', kind: 'reject_once' }, { id: 'accept', kind: 'allow_once' }] as const,
+          }
           let approval: Approval
           switch (method) {
             case 'item/commandExecution/requestApproval':
@@ -154,7 +173,7 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
           }
           listener({
             type: 'approvalRequested', threadId, itemId: event.itemId, approval,
-            respond: (accept) => codex.reply({ id, result: { decision: accept ? 'accept' : 'decline' } }),
+            respond: (decision) => codex.reply({ id, result: { decision } }),
           })
           return
         }
@@ -232,16 +251,15 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
       }
     },
     async listThreads(workspace, cursor, archived) {
-      const page = await codex.request<Page<Thread>>('thread/list', {
+      const page = await codex.request<Page<CodexThread>>('thread/list', {
         cwd: workspace, sourceKinds: ['cli', 'vscode', 'appServer'], modelProviders: [],
         sortKey: 'updated_at', limit: 40, cursor, archived,
       })
       return { data: page.data.map((thread) => threadSummary(thread, uploadDir)), nextCursor: page.nextCursor }
     },
     async readThread(workspace, threadId) {
-      const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId }).catch((error: unknown) => {
-        if (error instanceof CodexRequestError &&
-          (error.message.startsWith('thread not loaded: ') || error.message.startsWith('invalid thread id: '))) {
+      const { thread } = await codex.request<{ thread: CodexThread }>('thread/read', { threadId }).catch((error: unknown) => {
+        if (isMissingThread(error)) {
           throw new AppError('threadNotFound', 404)
         }
         throw error
@@ -249,11 +267,29 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
       if (thread.cwd !== workspace) throw new AppError('wrongWorkspace', 502)
       return threadSummary(thread, uploadDir)
     },
+    async findTurnByReceipt(threadId, receiptId) {
+      let cursor: string | undefined
+      const cursors = new Set<string>()
+      do {
+        const page: Page<CodexTurn> | undefined = await readTurns(threadId, cursor).catch((error: unknown) => {
+          if (isMissingThread(error)) return undefined
+          throw error
+        })
+        if (!page) return null
+        for (const turn of page.data) {
+          for (const item of turn.items) {
+            if (item.type !== 'userMessage') continue
+            if (item.clientId === receiptId) return turn.id
+          }
+        }
+        cursor = page.nextCursor ?? undefined
+        if (cursor && cursors.has(cursor)) throw new Error('Codex returned a repeated turn cursor')
+        if (cursor) cursors.add(cursor)
+      } while (cursor)
+      return null
+    },
     async readHistory(workspace, threadId, cursor) {
-      const history = codex.request<Page<CodexTurn>>('thread/turns/list', {
-        threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
-      })
-      const [page, archived] = await Promise.all([history, isArchived(workspace, threadId)])
+      const [page, archived] = await Promise.all([readTurns(threadId, cursor), isArchived(workspace, threadId)])
       return { data: page.data.map(chatTurn), nextCursor: page.nextCursor, archived }
     },
     async openThread(workspace, { model, effort, approvalPolicy = 'on-request', sandbox }, existing) {
@@ -274,7 +310,7 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
         thread = existing
         threadSandbox = resumed.sandbox
       } else {
-        const started = await codex.request<ThreadSettings & { thread: Thread }>(
+        const started = await codex.request<ThreadSettings & { thread: CodexThread }>(
           'thread/start', { ...permissions, cwd: workspace, model },
         )
         thread = threadSummary({
@@ -290,8 +326,9 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
       function startTurnWithPolicy(
         sandboxPolicy?: { type: 'dangerFullAccess' } | Awaited<ReturnType<typeof workspaceSandboxPolicy>>,
       ): StartTurn {
-        return (message, onLateRejection) => codex.request<{ turn: CodexTurn }>('turn/start', {
+        return (message, onLateRejection, receiptId) => codex.request<{ turn: CodexTurn }>('turn/start', {
           threadId: thread.id,
+          ...(receiptId && { clientUserMessageId: receiptId }),
           input: [
             { type: 'text', text: message.text, text_elements: message.textElements },
             ...message.imagePaths.map((path) => ({ type: 'localImage', path })),
@@ -318,8 +355,21 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
         },
       }
     },
-    interruptTurn(threadId, turnId) {
-      return codex.request('turn/interrupt', { threadId, turnId })
+    async interruptTurn(threadId, turnId, isCurrent) {
+      // App Server can acknowledge turn/start before it accepts an interrupt for that turn.
+      for (const retryDelay of [50, 100, 200, 400, null]) {
+        if (!isCurrent()) return
+        try {
+          await codex.request('turn/interrupt', { threadId, turnId })
+          return
+        } catch (error) {
+          if (!(error instanceof CodexRequestError)
+            || (error.message !== 'no active turn to interrupt' && error.message !== `turn ${turnId} is not active`)) throw error
+          if (!isCurrent()) return
+          if (retryDelay === null) throw error
+          await wait(retryDelay)
+        }
+      }
     },
     renameThread(threadId, name) {
       return codex.request('thread/name/set', { threadId, name })

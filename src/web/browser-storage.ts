@@ -1,3 +1,5 @@
+import type { BackendId } from '#/shared/backends.ts'
+
 const workspacePrefix = 'code-inbox.workspace.'
 const approvalModeSuffix = '.approval-mode'
 
@@ -5,7 +7,8 @@ export const storageKeys = {
   preferences: 'code-inbox.preferences',
   activeWorkspace: 'code-inbox.active-workspace',
   fileDialogWorkspace: 'code-inbox.file-dialog-workspace',
-  threadNavigation: (id: string) => workspacePrefix + id + '.thread-navigation',
+  workspaceAgent: (id: string) => workspacePrefix + id + '.active-agent',
+  threadNavigation: (id: string, backend: BackendId) => workspacePrefix + id + '.' + backend + '.thread-navigation',
   workspaceFileTree: (id: string) => workspacePrefix + id + '.file-tree',
   approvalMode: (id: string) => workspacePrefix + id + approvalModeSuffix,
 } as const

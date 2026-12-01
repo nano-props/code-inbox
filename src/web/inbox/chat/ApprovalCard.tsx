@@ -1,14 +1,21 @@
 import { ChevronRight } from '@lucide/vue'
 import { defineComponent } from 'vue'
 import type { PropType } from 'vue'
-import type { Approval } from '#/shared/threads.ts'
+import type { Approval, ApprovalOption } from '#/shared/threads.ts'
 import { t } from '#/web/i18n/index.ts'
 import { FileChangeList } from '#/web/inbox/chat/FileChangeList.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
+const optionLabels = {
+  allow_once: 'allowOnce',
+  allow_always: 'allowAlways',
+  reject_once: 'decline',
+  reject_always: 'rejectAlways',
+} as const satisfies Record<ApprovalOption['kind'], string>
+
 export const ApprovalCard = defineComponent({
   props: { approval: { type: Object as PropType<Approval>, required: true } },
-  emits: { decide: (_accept: boolean) => true },
+  emits: { decide: (_optionId: string) => true },
   setup(props, { emit }) {
     return () => {
       const { approval } = props
@@ -31,7 +38,7 @@ export const ApprovalCard = defineComponent({
                 </dl>
               </ScrollArea>
             </details>
-          ) : (
+          ) : approval.kind === 'changeFiles' ? (
             <>
               {approval.reason && <p class="my-[0.2rem] wrap-anywhere">{approval.reason}</p>}
               {approval.grantRoot && (
@@ -51,10 +58,17 @@ export const ApprovalCard = defineComponent({
                 </ScrollArea>
               ) : <p class="my-[0.2rem] wrap-anywhere">{t('approvalFileListUnavailable')}</p>}
             </>
-          )}
-          <div class="flex justify-end gap-[0.35rem] mt-[0.4rem]">
-            <button class="quiet-button" onClick={() => emit('decide', false)}>{t('decline')}</button>
-            <button class="small-primary" onClick={() => emit('decide', true)}>{t('allowOnce')}</button>
+          ) : approval.reason && <p class="my-[0.2rem] wrap-anywhere">{approval.reason}</p>}
+          <div class="flex flex-wrap justify-end gap-[0.35rem] mt-[0.4rem]">
+            {approval.options.map(({ id, kind, label }) => {
+              const action = t(optionLabels[kind])
+              return (
+                <button key={id} type="button" class={kind === 'allow_once' ? 'small-primary' : 'quiet-button'} onClick={() => emit('decide', id)}>
+                  {action}
+                  {label && label.toLowerCase() !== action.toLowerCase() && <span class="ms-1 text-inbox-xs text-muted">({label})</span>}
+                </button>
+              )
+            })}
           </div>
         </div>
       )

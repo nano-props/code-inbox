@@ -113,7 +113,7 @@ export async function openWorkspaces(dataDir: string, initialPath: string, pinIn
   if (data === null) await add(initialPath)
   return {
     catalog,
-    get: (id: string | undefined) => (id ? entries.find((entry) => entry.id === id) : defaultWorkspace()),
+    get: (id: string) => entries.find((entry) => entry.id === id),
     add,
     remove,
     move,

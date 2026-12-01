@@ -16,11 +16,6 @@ export const ChatComposer = defineComponent({
     const inbox = useInbox()
     const shortcuts = useComposerShortcuts(inbox)
     const showForm = computed(() => props.chatVisible && Boolean(inbox.activeWorkspaceId) && !inbox.showArchived)
-    const connectionNotice = computed(() => {
-      if (inbox.connection === 'offline') return t('refreshToSend')
-      if (inbox.connection === 'connecting') return t('connecting')
-      if (inbox.awaitingLiveSync && !inbox.threadHistoryError) return t('loadingThread')
-    })
     const composer = ref<HTMLTextAreaElement>()
     const composerContent = ref<HTMLElement>()
     const picker = ref<HTMLInputElement>()
@@ -71,7 +66,7 @@ export const ChatComposer = defineComponent({
         {!!(inbox.live.approvals.length || inbox.error) && (
           <ScrollArea class="max-h-[min(22rem,40dvh)]">
             {inbox.live.approvals.map((approval) => (
-              <ApprovalCard key={approval.id} approval={approval} onDecide={(accept) => void inbox.decideApproval(approval.id, accept)} />
+              <ApprovalCard key={approval.id} approval={approval} onDecide={(optionId) => void inbox.decideApproval(approval.id, optionId)} />
             ))}
             {inbox.error && (
               <div class="mb-2 flex items-center gap-[0.4rem] rounded-panel border border-danger-border bg-danger-surface px-[0.65rem] py-[0.55rem] text-ui text-danger-text" role="alert">
@@ -152,12 +147,6 @@ export const ChatComposer = defineComponent({
               }} />
             </>
           )} />
-          {connectionNotice.value && (
-            <p class="px-[0.4rem] text-inbox-sm text-muted" role="status">
-              {connectionNotice.value}
-              {inbox.connection === 'offline' && (inbox.draft || inbox.draftFiles.length > 0) && <> {t('draftLostOnRefresh')}</>}
-            </p>
-          )}
           <div class="flex flex-wrap items-center gap-[0.35rem]">
             <button
               type="button"
@@ -171,7 +160,7 @@ export const ChatComposer = defineComponent({
             </button>
             <ModelPicker />
             <div class="contents compact:ms-auto compact:flex compact:max-w-full compact:items-center compact:gap-[inherit]">
-              <ApprovalModePicker />
+              {inbox.activeBackend === 'codex' && <ApprovalModePicker />}
               {inbox.active ? (
                 <button
                   class="send-button stop ms-auto"

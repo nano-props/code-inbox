@@ -1,11 +1,12 @@
-import { messageAttachmentPath, messageResultHeader, sessionPath, threadEventsPath } from '#/shared/api-routes.ts'
+import { backendApiPath, backendsPath, messageAttachmentPath, messageResultHeader, sessionPath, threadEventsPath } from '#/shared/api-routes.ts'
 import { AppError, isAppErrorCode } from '#/shared/errors.ts'
 import type { SessionStatus } from '#/shared/sessions.ts'
 import { t } from '#/web/i18n/index.ts'
 import { workspaceFilesPath } from '#/shared/workspace-files.ts'
 import type { WorkspaceFileList, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
 import type { BuildInfo } from '#/shared/build-info.ts'
-import type { LiveThread, ModelCatalog, Page, SendOptions, Thread, ThreadAction, ThreadHistory, ThreadMutation } from '#/shared/threads.ts'
+import type { BackendAvailability, ThreadScope } from '#/shared/backends.ts'
+import type { MessageResult, ModelCatalog, ThreadListPage, SendOptions, ThreadAction, ThreadHistory, ThreadMutation } from '#/shared/threads.ts'
 import type { Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/workspaces.ts'
 
 export const unauthorizedEvent = 'code-inbox:unauthorized'
@@ -70,15 +71,15 @@ function fileReadSignal(signal: AbortSignal) {
 }
 
 const threadPath = (id: string) => '/threads/' + encodeURIComponent(id)
-function inWorkspace(path: string, workspace: string, cursor?: string, archived = false) {
-  const params = new URLSearchParams({ workspace })
+function inBackend(path: string, { workspaceId, backend }: ThreadScope, cursor?: string, archived = false) {
+  const params = new URLSearchParams({ workspace: workspaceId })
   if (cursor) params.set('cursor', cursor)
   if (archived) params.set('archived', '1')
-  return path + '?' + params
+  return backendApiPath(backend) + path + '?' + params
 }
 
-function messageRequest(path: string, workspace: string, body?: object) {
-  return request<{ thread: Thread; turnId?: string; live: LiveThread }>(inWorkspace(path, workspace), body, { trackMessage: true })
+function messageRequest(path: string, scope: ThreadScope, body?: object) {
+  return request<MessageResult>(inBackend(path, scope), body, { trackMessage: true })
 }
 
 export const api = {
@@ -86,6 +87,7 @@ export const api = {
   signIn: (password: string) => request<SessionStatus>(sessionPath + '/login', { password }),
   signOut: () => request<SessionStatus>(sessionPath + '/logout', {}),
   version: (signal: AbortSignal) => request<BuildInfo>('/version', undefined, { signal, notifyUnauthorized: false }),
+  backendAvailability: (signal?: AbortSignal) => read<BackendAvailability>(backendsPath, signal, 3_000),
   workspaces: (signal?: AbortSignal) => read<WorkspaceCatalog>('/workspaces', signal, 3_000),
   addWorkspace: (path: string) => request<Workspace & WorkspaceCatalog>('/workspaces', { path }),
   closeWorkspace: (id: string) => request<WorkspaceCatalog>('/workspaces/' + encodeURIComponent(id) + '/close', {}),
@@ -109,19 +111,20 @@ export const api = {
     request<{ ok: true }>(workspaceFilesPath(id) + '/delete', { path }, { signal: AbortSignal.timeout(20_000) }),
   workspaceFileDownload: (id: string, path: string) =>
     '/api' + workspaceFilesPath(id) + '/download?' + new URLSearchParams({ path }),
-  models: (workspace: string, provider?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ workspace })
+  models: (scope: ThreadScope, provider: string | undefined, signal: AbortSignal, threadId?: string) => {
+    const params = new URLSearchParams()
     if (provider) params.set('provider', provider)
-    return read<ModelCatalog>('/models?' + params, signal)
+    if (threadId) params.set('threadId', threadId)
+    return read<ModelCatalog>(inBackend('/models', scope) + '&' + params, signal)
   },
-  subscribeToThreadEvents: (workspace: string) => new EventSource('/api' + inWorkspace(threadEventsPath, workspace)),
-  listThreads: (workspace: string, cursor?: string, archived = false, signal?: AbortSignal) =>
-    read<Page<Thread>>(inWorkspace('/threads', workspace, cursor, archived), signal),
-  getThreadHistory: (workspace: string, id: string, cursor?: string, signal?: AbortSignal) =>
-    read<ThreadHistory>(inWorkspace(threadPath(id), workspace, cursor), signal),
-  sendMessage: (workspace: string, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions = {}, receipt?: string) => {
+  subscribeToThreadEvents: (scope: ThreadScope) => new EventSource('/api' + inBackend(threadEventsPath, scope)),
+  listThreads: (scope: ThreadScope, cursor: string | undefined, archived: boolean, signal: AbortSignal) =>
+    read<ThreadListPage>(inBackend('/threads', scope, cursor, archived), signal),
+  getThreadHistory: (scope: ThreadScope, id: string, cursor?: string, signal?: AbortSignal) =>
+    read<ThreadHistory>(inBackend(threadPath(id), scope, cursor), signal),
+  sendMessage: (scope: ThreadScope, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions, receipt?: string) => {
     if (!files.length) {
-      return messageRequest('/messages', workspace, { text, threadId, ...options, receipt })
+      return messageRequest('/messages', scope, { text, threadId, ...options, receipt })
     }
     const { model, effort, approvalPolicy, sandbox } = options
     const body = new FormData()
@@ -133,14 +136,14 @@ export const api = {
     if (sandbox) body.set('sandbox', sandbox)
     if (receipt) body.set('receipt', receipt)
     for (const file of files) body.append('files', file)
-    return messageRequest(messageAttachmentPath, workspace, body)
+    return messageRequest(messageAttachmentPath, scope, body)
   },
-  messageReceipt: (workspace: string, id: string) => messageRequest('/messages/receipts/' + encodeURIComponent(id), workspace),
-  interruptThread: (workspace: string, id: string) => request(inWorkspace(threadPath(id) + '/interrupt', workspace), {}),
-  renameThread: (workspace: string, id: string, name: string) =>
-    request<Extract<ThreadMutation, { type: 'threadRenamed' }>>(inWorkspace(threadPath(id) + '/name', workspace), { name }),
-  changeThread: (workspace: string, id: string, action: ThreadAction) =>
-    request<Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>(inWorkspace(threadPath(id) + '/' + action, workspace), {}),
-  decideApproval: (workspace: string, threadId: string, id: string, accept: boolean) =>
-    request(inWorkspace(threadPath(threadId) + '/approval', workspace), { id, accept }),
+  messageReceipt: (scope: ThreadScope, id: string) => messageRequest('/messages/receipts/' + encodeURIComponent(id), scope),
+  interruptThread: (scope: ThreadScope, id: string) => request(inBackend(threadPath(id) + '/interrupt', scope), {}),
+  renameThread: (scope: ThreadScope, id: string, name: string) =>
+    request<Extract<ThreadMutation, { type: 'threadRenamed' }>>(inBackend(threadPath(id) + '/name', scope), { name }),
+  changeThread: (scope: ThreadScope, id: string, action: ThreadAction) =>
+    request<Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>(inBackend(threadPath(id) + '/' + action, scope), {}),
+  decideApproval: (scope: ThreadScope, threadId: string, id: string, optionId: string) =>
+    request(inBackend(threadPath(threadId) + '/approval', scope), { id, optionId }),
 }

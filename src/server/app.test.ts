@@ -19,6 +19,7 @@ test('mounted routes share the request guards and keep login and web pages publi
     const thread = { id: 'thread', cwd: root, preview: '', updatedAt: 0 }
     const backend = createCodexBackend({
       listeners: new Set(),
+      disconnectListeners: new Set(),
       reply() {},
       async request<T>(method: string, params: object) {
         if (method === 'thread/list') {
@@ -35,7 +36,8 @@ test('mounted routes share the request guards and keep login and web pages publi
     await writeFile(join(webRoot, 'index.html'), '<title>Code Inbox</title>')
     await writeFile(join(webRoot, 'assets', 'hello.txt'), 'hello')
     const app = createApp({
-      sessionAuth: createSessionAuth('test-password'), threadService, registry, webRoot,
+      sessionAuth: createSessionAuth('test-password'), threadServices: new Map([['codex', threadService]]), registry, webRoot,
+      isBackendInstalled: (id) => id === 'codex',
       buildInfo: { version: '0.0.0', commit: null }, shutdownSignal: shutdown.signal,
     })
 
@@ -58,23 +60,29 @@ test('mounted routes share the request guards and keep login and web pages publi
     const headers = { Cookie: cookie, 'Content-Type': 'application/json' }
     const session = await app.request('/api/session', { headers })
     expect(await session.json()).toEqual({ signedIn: true })
+    expect((await app.request('/api/backends')).status).toBe(401)
+    const installed = await app.request('/api/backends', { headers })
+    expect(await installed.json()).toEqual({ codex: true, opencode: false, devin: false })
     const catalog = await app.request('/api/workspaces', { headers })
     expect(await catalog.json()).toEqual(registry.catalog())
     const { defaultId } = registry.catalog()
     const download = await app.request(`/api/workspaces/${defaultId}/files/download?path=web/assets/hello.txt`, { headers })
     expect(await download.text()).toBe('hello')
-    const threads = await app.request('/api/threads', { headers })
-    expect(await threads.json()).toEqual({ data: [thread], nextCursor: null })
-    const history = await app.request('/api/threads/thread', { headers })
+    expect((await app.request('/api/threads', { headers })).status).toBe(404)
+    const scope = '?workspace=' + defaultId
+    expect((await app.request('/api/backends/codex/threads', { headers })).status).toBe(404)
+    const threads = await app.request('/api/backends/codex/threads' + scope, { headers })
+    expect(await threads.json()).toEqual({ data: [{ ...thread, backend: 'codex' }], nextCursor: null })
+    const history = await app.request('/api/backends/codex/threads/thread' + scope, { headers })
     expect(await history.json()).toEqual({
-      thread, archived: false, turns: [], nextCursor: null, live: { revision: 0, approvals: [] },
+      thread: { ...thread, backend: 'codex' }, archived: false, turns: [], nextCursor: null, live: { revision: 0, approvals: [] },
     })
 
     const largeText = 'x'.repeat(150_001)
-    const json = await app.request('/api/messages', { method: 'POST', headers, body: JSON.stringify({ text: largeText }) })
+    const json = await app.request('/api/backends/codex/messages' + scope, { method: 'POST', headers, body: JSON.stringify({ text: largeText }) })
     expect(json.status).toBe(413)
 
-    const uploadPath = '/api/messages/with-attachments'
+    const uploadPath = '/api/backends/codex/messages/with-attachments' + scope
     const form = new FormData()
     form.set('text', largeText)
     expect((await app.request(uploadPath, { method: 'POST', headers: { Cookie: cookie }, body: form })).status).toBe(403)
@@ -85,7 +93,8 @@ test('mounted routes share the request guards and keep login and web pages publi
     expect(upload.headers.get(messageResultHeader)).toBe('known')
     expect(await upload.json()).toMatchObject({ code: 'invalidAttachments' })
 
-    const workspacePage = `/workspaces/${defaultId}`
+    const workspacePage = `/workspaces/${defaultId}/agents/codex`
+    expect((await app.request(`/workspaces/${defaultId}/threads/thread`)).status).toBe(404)
     for (const path of ['threads', 'threads/thread', 'draft', 'archived-threads', 'archived-threads/thread']) {
       const page = await app.request(workspacePage + '/' + path)
       expect(await page.text()).toBe('<title>Code Inbox</title>')
@@ -102,7 +111,7 @@ test('mounted routes share the request guards and keep login and web pages publi
     expect(await logout.json()).toEqual({ signedIn: false })
     expect(logout.headers.get('Set-Cookie')).toContain('Max-Age=0')
 
-    const events = await app.request('/api/thread-events', { headers })
+    const events = await app.request('/api/backends/codex/thread-events' + scope, { headers })
     expect(events.headers.get('Content-Type')).toBe('text/event-stream')
     shutdown.abort()
     expect(await events.text()).toBe(': connected\n\n')

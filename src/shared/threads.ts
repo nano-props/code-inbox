@@ -1,4 +1,7 @@
+import type { BackendId } from '#/shared/backends.ts'
+
 export interface Thread {
+  backend: BackendId
   id: string
   name?: string | null
   preview: string
@@ -7,6 +10,7 @@ export interface Thread {
   model?: string
   modelProvider?: string
   reasoningEffort?: string
+  canOpen?: false
 }
 
 export interface GenerationOptions {
@@ -71,13 +75,16 @@ export interface TurnActivity {
   plan?: { explanation?: string; steps: PlanStep[] }
 }
 
+export type TurnStopReason = 'refusal' | 'max_tokens' | 'max_turn_requests'
+
 export interface Turn {
   id: string
-  status: 'inProgress' | 'completed' | 'interrupted' | 'failed'
+  status: 'inProgress' | 'completed' | 'interrupted' | 'failed' | 'recorded'
   startedAt?: number
   messages: Message[]
   activity?: TurnActivity
   error?: string
+  stopReason?: TurnStopReason
 }
 
 export interface FileChange {
@@ -86,9 +93,16 @@ export interface FileChange {
   movePath?: string
 }
 
+export interface ApprovalOption {
+  id: string
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+  label?: string
+}
+
 export type Approval = {
   id: string
   reason?: string
+  options: readonly ApprovalOption[]
 } & ({
   kind: 'runCommand'
   command?: string
@@ -97,13 +111,21 @@ export type Approval = {
   kind: 'changeFiles'
   grantRoot?: string
   changes?: FileChange[]
+} | {
+  kind: 'useTool'
 })
 
 export interface LiveThread {
   revision: number
   turn?: Turn
+  turnIsTransient?: true
   turnReceiptId?: string
+  pendingTurn?: { id: string; receiptId?: string }
   approvals: Approval[]
+}
+
+export function hasFinishedTransientTurn(state: LiveThread) {
+  return state.turnIsTransient === true && state.turn !== undefined && state.turn.status !== 'inProgress'
 }
 
 export interface ThreadHistory {
@@ -114,8 +136,14 @@ export interface ThreadHistory {
   live: LiveThread
 }
 
+export interface MessageResult {
+  thread: Thread
+  turnId: string
+  live: LiveThread
+}
+
 export type ThreadMutation = { threadId: string; revision: number } & (
-  | { type: 'threadRenamed'; name: string }
+  | { type: 'threadRenamed'; name: string | null }
   | { type: 'threadPlacementChanged'; action: ThreadAction }
 )
 
@@ -123,6 +151,11 @@ export type ThreadEvent =
   | { type: 'live'; threadId: string; live: LiveThread }
   | { type: 'threadListInvalidated' }
   | ThreadMutation
+
+export interface ThreadListPage extends Page<Thread> {
+  canDelete?: boolean
+  canList?: false
+}
 
 export interface Page<T> {
   data: T[]
