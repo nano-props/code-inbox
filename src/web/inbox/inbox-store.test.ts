@@ -211,6 +211,43 @@ test('workspace switches restore the archive only after it is opened', async () 
   }
 })
 
+test.each(['active', 'archived'] as const)('returning from the %s thread clears its saved selection after navigation succeeds', async (list) => {
+  const archived = list === 'archived'
+  const listPath = '/workspaces/work/agents/codex/' + (archived ? 'archived-threads' : 'threads')
+  const key = storageKeys.threadNavigation(workspace.id, 'codex')
+  const stored = new Map<string, string>()
+  const savedId = () => JSON.parse(stored.get(key) ?? '{}')[archived ? 'archivedThreadId' : 'activeThreadId']
+  const restoreStorage = mockStorage(stored)
+  try {
+    const other = { id: 'other', path: '/other' }
+    const { store, router } = await openInbox(async () => ({ ...history(1, 0, null), archived }), listPath, {
+      workspaces: async () => ({ workspaces: [workspace, other], defaultId: workspace.id }),
+      listThreads: async (scope) => ({ data: scope.workspaceId === workspace.id ? [thread] : [], nextCursor: null }),
+    })
+    await store.openThread(thread.id)
+    expect(savedId()).toBe(thread.id)
+
+    const removeGuard = router.beforeEach((to) => to.fullPath !== listPath)
+    await store.showThreadList({ forgetThread: true })
+    expect(router.currentRoute.value.fullPath).toBe(listPath + '/' + thread.id)
+    expect(store.selectedThreadId).toBe(thread.id)
+    expect(savedId()).toBe(thread.id)
+    removeGuard()
+
+    await store.showThreadList({ forgetThread: true })
+    expect(router.currentRoute.value.fullPath).toBe(listPath)
+    expect(store.selectedThreadId).toBeNull()
+    expect(savedId()).toBeNull()
+
+    await store.switchWorkspace(other.id)
+    await store.switchWorkspace(workspace.id)
+    expect(router.currentRoute.value.fullPath).toBe(listPath)
+    expect(store.selectedThreadId).toBeNull()
+  } finally {
+    restoreStorage()
+  }
+})
+
 test('unverified links preserve the last thread and missing saved threads return to the list', async () => {
   const key = storageKeys.threadNavigation(workspace.id, 'codex')
   const stored = new Map([[key, JSON.stringify({
@@ -404,7 +441,7 @@ test('a new thread finishing after the user returns to the list does not reopen 
   const sending = store.sendMessage()
   expect(store.outgoingMessage?.sending).toBe(true)
 
-  await store.showThreadList()
+  await store.showThreadList({ forgetThread: true })
   expect(store.outgoingMessage).toBeUndefined()
   api.listThreads = async () => ({ data: [created, thread], nextCursor: null })
   sent.resolve({ thread: created, turnId: '1', live: { revision: 0, approvals: [] } })

@@ -355,12 +355,21 @@ export const useInbox = defineStore('inbox', () => {
     if (activeWorkspaceId.value && hasActiveBackend.value) return goTo(activeWorkspaceId.value, 'draft')
   }
 
-  function showThreadList() {
-    const route = router?.currentRoute.value
-    const workspaceId = route?.params.workspaceId
-    if (route && showsChat(route) && typeof workspaceId === 'string') {
-      return goTo(workspaceId, threadListForRoute(route))
-    }
+  async function showThreadList({ forgetThread = false } = {}) {
+    const appRouter = router
+    if (!appRouter) return
+    const route = appRouter.currentRoute.value
+    const { workspaceId, backend, threadId } = route.params
+    if (!showsChat(route) || typeof workspaceId !== 'string' || !isBackendId(backend)) return
+
+    const list = threadListForRoute(route)
+    const run = lifecycle
+    const failure = await goTo(workspaceId, list, { backend })
+    if (failure || run !== lifecycle || !forgetThread || typeof threadId !== 'string') return failure
+
+    const current = appRouter.currentRoute.value
+    if (current.fullPath !== appRouter.resolve(inboxLocation(workspaceId, backend, list)).fullPath) return
+    forgetStoredThread(workspaceId, backend, threadId, list)
   }
 
   function setArchiveView(archived: boolean) {

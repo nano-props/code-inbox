@@ -54,7 +54,7 @@ export const InboxPage = defineComponent({
           ),
           chat: () => (
             <>
-              <ThreadToolbar starting={starting.value} onBack={() => void inbox.showThreadList()} />
+              <ThreadToolbar starting={starting.value} onBack={() => void inbox.showThreadList({ forgetThread: true })} />
               {!starting.value && chatVisible.value && inbox.activeWorkspaceId && inbox.hasActiveBackend &&
                 !inbox.showArchived && inbox.connection === 'offline' && (
                   <p class="shrink-0 border-b border-warning-border bg-warning-surface px-(--transcript-inset) py-2 text-inbox-sm text-warning-text" role="status">
