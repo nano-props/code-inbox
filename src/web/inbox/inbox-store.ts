@@ -151,6 +151,19 @@ export const useInbox = defineStore('inbox', () => {
       return { message: accepted.message, turnId: acceptedTurn.value?.id, sending: false }
     }
   })
+  const sentMessageTexts = computed<readonly string[]>(() => {
+    const entries: string[] = []
+    const outgoing = outgoingMessage.value
+    const accepted = outgoing && !outgoing.sending && outgoing.message.text.trim() ? outgoing : undefined
+    for (const turn of allTurns.value) {
+      if (accepted?.turnId === turn.id) entries.push(accepted.message.text)
+      for (const message of turn.messages) {
+        if (message.role === 'user' && message.text.trim()) entries.push(message.text)
+      }
+    }
+    if (accepted && !accepted.turnId) entries.push(accepted.message.text)
+    return entries
+  })
   const threadTitle = computed(() => (
     selectedThread.value ? threadTitleFor(selectedThread.value) : t(showArchived.value ? 'archivedThreads' : 'newThread')
   ))
@@ -944,6 +957,7 @@ export const useInbox = defineStore('inbox', () => {
     threadHistoryError,
     refreshThreadHistory,
     outgoingMessage,
+    sentMessageTexts,
     active,
     allTurns,
     threadTitle,

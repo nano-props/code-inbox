@@ -7,11 +7,13 @@ import { ApprovalCard } from '#/web/inbox/chat/ApprovalCard.tsx'
 import { ApprovalModePicker } from '#/web/inbox/chat/ApprovalModePicker.tsx'
 import { AttachmentChips } from '#/web/inbox/chat/AttachmentChips.tsx'
 import { ModelPicker } from '#/web/inbox/chat/ModelPicker.tsx'
+import { useComposerShortcuts } from '#/web/inbox/chat/useComposerShortcuts.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 
 export const ChatComposer = defineComponent({
   setup() {
     const inbox = useInbox()
+    const shortcuts = useComposerShortcuts(inbox)
     const composer = ref<HTMLTextAreaElement>()
     const composerContent = ref<HTMLElement>()
     const picker = ref<HTMLInputElement>()
@@ -92,10 +94,7 @@ export const ChatComposer = defineComponent({
             event.preventDefault()
             inbox.attachFiles(Array.from(event.dataTransfer.files))
           }}
-          onSubmit={(event) => {
-            event.preventDefault()
-            void inbox.sendMessage()
-          }}
+          onSubmit={shortcuts.onSubmit}
         >
           {isFileDragOver.value && (
             <div class={[
@@ -132,18 +131,14 @@ export const ChatComposer = defineComponent({
                 aria-label={t('messageText')}
                 placeholder={t('messagePlaceholder')}
                 value={inbox.draft}
-                onInput={(event) => (inbox.draft = (event.target as HTMLTextAreaElement).value)}
+                onInput={shortcuts.onInput}
+                onPointerdown={shortcuts.onPointerdown}
                 onPaste={(event) => {
                   if (!event.clipboardData?.files.length) return
                   event.preventDefault()
                   inbox.attachFiles(Array.from(event.clipboardData.files))
                 }}
-                onKeydown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
-                    event.preventDefault()
-                    void inbox.sendMessage()
-                  }
-                }}
+                onKeydown={shortcuts.onKeydown}
               />
               <span class="absolute inset-be-0 start-0 w-px invisible" aria-hidden="true" ref={(value) => {
                 composerContent.value = value instanceof HTMLElement ? value : undefined

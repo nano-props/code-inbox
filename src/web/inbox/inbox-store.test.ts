@@ -399,6 +399,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   const local = store.outgoingMessage?.message
   expect(local?.text).toBe('new thread')
   expect(store.outgoingMessage?.sending).toBe(true)
+  expect(store.sentMessageTexts).toEqual([])
 
   sent.resolve({ thread: created, turnId: started.turn.id, live: started })
   await sending
@@ -407,9 +408,11 @@ test('a sent message stays visible when opening and revisiting its thread before
   expect(store.live).toEqual(started)
   expect(store.outgoingMessage?.message).toBe(local)
   expect(store.outgoingMessage).toMatchObject({ turnId: '1', sending: false })
+  expect(store.sentMessageTexts).toEqual(['new thread'])
 
   await store.openDraft()
   expect(store.outgoingMessage).toBeUndefined()
+  expect(store.sentMessageTexts).toEqual([])
   await store.openThread(created.id)
   expect(store.outgoingMessage?.message).toBe(local)
 
@@ -421,6 +424,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   await Bun.sleep(0)
   expect(store.outgoingMessage).toBeUndefined()
   expect(store.allTurns[0]?.messages).toEqual([userMessage])
+  expect(store.sentMessageTexts).toEqual(['new thread'])
 })
 
 test('only live input for the same receipt replaces the sending bubble before confirmation', async () => {
