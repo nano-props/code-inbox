@@ -147,7 +147,7 @@ export const WorkspaceNavigation = defineComponent({
     }
 
     return () => (
-      <nav class="workspace-navigation" aria-labelledby="workspace-heading">
+      <nav class="my-0 mx-[0.45rem] pt-[0.35rem] px-0 pb-2 border-b border-b-line" aria-labelledby="workspace-heading">
         <div class="navigator-heading">
           <h2 id="workspace-heading">{t('workspaces')}</h2>
           <DialogRoot open={adding.value} onUpdate:open={updateDialog}>
@@ -187,17 +187,18 @@ export const WorkspaceNavigation = defineComponent({
                 </header>
                 <ScrollArea class="dialog-scroll">
                   <form class="workspace-form" onSubmit={add}>
-                    <DialogDescription>{t('workspaceDescription')}</DialogDescription>
-                    <label for="workspace-path">{t('workspaceDirectory')}</label>
+                    <DialogDescription class="text-muted">{t('workspaceDescription')}</DialogDescription>
+                    <label for="workspace-path" class="font-semibold">{t('workspaceDirectory')}</label>
                     <input
                       id="workspace-path"
+                      class="min-w-0 rounded-md border border-input-edge bg-control px-[0.55rem] py-[0.42rem] compact:text-inbox-base"
                       ref={pathInput}
                       value={path.value}
                       placeholder="/path/to/project"
                       onInput={(event) => (path.value = (event.target as HTMLInputElement).value)}
                     />
                     {error.value && (
-                      <p class="workspace-form-error" role="alert">
+                      <p class="text-danger-text" role="alert">
                         {displayError(error.value)}
                       </p>
                     )}
@@ -217,11 +218,11 @@ export const WorkspaceNavigation = defineComponent({
             </DialogPortal>
           </DialogRoot>
         </div>
-        <ul class="workspace-list" ref={list}>
+        <ul class="grid gap-[0.15rem]" ref={list}>
           {inbox.workspaces.map((workspace, index) => (
             <li class="sidebar-row" key={workspace.id}>
               <button
-                class={['workspace-row', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
+                class={['workspace-row flex w-full min-w-0 min-h-8 items-center gap-[0.55rem] compact:min-h-[2.55rem] py-1 px-[0.55rem] rounded-md text-left text-ui', inbox.activeWorkspaceId === workspace.id && 'is-selected']}
                 type="button"
                 aria-current={inbox.activeWorkspaceId === workspace.id ? 'true' : undefined}
                 aria-description={workspace.displayPath ?? workspace.path}
@@ -230,7 +231,7 @@ export const WorkspaceNavigation = defineComponent({
                 onKeydown={(event) => navigateWorkspace(event, index)}
               >
                 <Folder size={15} aria-hidden="true" />
-                <span>{folderName(workspace.path)}</span>
+                <span class="min-w-0 truncate uppercase">{folderName(workspace.path)}</span>
               </button>
               <SidebarActionMenu
                 label={t('workspaceActions', { name: folderName(workspace.path) })}
@@ -304,14 +305,14 @@ export const WorkspaceNavigation = defineComponent({
                       </DialogClose>
                     </header>
                     <ScrollArea class="dialog-scroll">
-                      <DialogDescription as="dl" class="workspace-details">
+                      <DialogDescription as="dl" class="grid gap-3 p-[0.85rem] text-ui">
                         <div>
-                          <dt>{t('workspaceName')}</dt>
-                          <dd>{folderName(workspace.path)}</dd>
+                          <dt class="mb-1 text-muted">{t('workspaceName')}</dt>
+                          <dd class="wrap-anywhere">{folderName(workspace.path)}</dd>
                         </div>
                         <div>
-                          <dt>{t('workspaceDirectory')}</dt>
-                          <dd><code title={workspace.path}>{workspace.displayPath ?? workspace.path}</code></dd>
+                          <dt class="mb-1 text-muted">{t('workspaceDirectory')}</dt>
+                          <dd class="wrap-anywhere"><code class="block rounded-md border border-line bg-muted-surface px-[0.55rem] py-[0.42rem] whitespace-pre-wrap" title={workspace.path}>{workspace.displayPath ?? workspace.path}</code></dd>
                         </div>
                       </DialogDescription>
                     </ScrollArea>

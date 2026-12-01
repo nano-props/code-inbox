@@ -14,17 +14,20 @@ import { TurnProgress } from '#/web/inbox/chat/TurnProgress.tsx'
 function renderMessage(message: Message, sending = false) {
   return (
     <article
-      class={['message', message.role]}
+      class={['flex min-w-0 items-start', message.role === 'user' && 'justify-end']}
       key={message.id}
       aria-label={t(message.role === 'user' ? 'you' : 'assistant')}
     >
       {sending && (
-        <span class="message-sending" role="status">
+        <span class="inline-flex flex-none [margin-block-start:0.7rem] me-[0.45rem]" role="status">
           <LoaderCircle class="activity-spinner" size={14} aria-hidden="true" />
           <span class="sr-only">{t('sending')}</span>
         </span>
       )}
-      <div class="bubble">
+      <div class={[
+        'min-w-0 max-w-[min(100%,42rem)] rounded-panel border px-[0.7rem] py-[0.45rem] text-message leading-message whitespace-pre-wrap wrap-anywhere',
+        message.role === 'user' ? 'border-accent-border bg-accent-surface' : 'border-line bg-muted-surface',
+      ]}>
         {!!message.attachments?.length && <AttachmentChips names={message.attachments} />}
         {message.text && <MessageBody message={message} />}
       </div>
@@ -158,12 +161,12 @@ export const ChatTranscript = defineComponent({
       const initialLoad = props.starting || (!hasContent && (inbox.loadingThreadHistory || preparingReply))
       const loadError = props.startupError ?? inbox.threadHistoryError
       return (
-        <ScrollArea class="transcript-scroll" renderViewport={({ viewport, content: registerContent }) => (
-          <div class="scroll-area-viewport transcript" ref={(value) => {
+        <ScrollArea class="flex-1" renderViewport={({ viewport, content: registerContent }) => (
+          <div class="scroll-area-viewport overflow-x-hidden overflow-y-auto" ref={(value) => {
             transcript.value = value instanceof HTMLDivElement ? value : null
             viewport(value)
           }} onScroll={onScroll} tabindex={0} role="region" aria-label={t('messages')}>
-            <div class="transcript-content" ref={(value) => {
+            <div class="transcript-content flex flex-col min-h-full py-[1.2rem] px-[var(--transcript-inset)]" ref={(value) => {
               content.value = value instanceof HTMLDivElement ? value : undefined
               registerContent(value)
             }}>
@@ -178,7 +181,7 @@ export const ChatTranscript = defineComponent({
               {inbox.turnCursor && (
                 <button
                   ref={earlierButton}
-                  class="quiet-button earlier"
+                  class="quiet-button earlier self-center mb-4"
                   type="button"
                   aria-disabled={inbox.loadingEarlierTurns || undefined}
                   onClick={() => void inbox.loadEarlierTurns()}
@@ -187,17 +190,17 @@ export const ChatTranscript = defineComponent({
                 </button>
               )}
               {!initialLoad && !loadError && !hasContent && (
-                <div class="empty-chat">
-                  <img class="empty-icon" src={inboxIcon} alt="" />
-                  {inbox.showArchived ? <h2>{t('archivedThreads')}</h2> : (
+                <div class="grid justify-items-center gap-[0.45rem] m-auto pt-4 px-0 pb-8 text-center">
+                  <img class="w-[2.9rem] h-[2.9rem] mb-[0.35rem]" src={inboxIcon} alt="" />
+                  {inbox.showArchived ? <h2 class="text-inbox-base font-semibold">{t('archivedThreads')}</h2> : (
                     <>
-                      <h2>{t(inbox.activeWorkspaceId ? 'startThread' : 'noOpenWorkspaces')}</h2>
-                      <p>{t(inbox.activeWorkspaceId ? 'startThreadDescription' : 'openWorkspaceToStart')}</p>
+                      <h2 class="text-inbox-base font-semibold">{t(inbox.activeWorkspaceId ? 'startThread' : 'noOpenWorkspaces')}</h2>
+                      <p class="text-ui text-muted">{t(inbox.activeWorkspaceId ? 'startThreadDescription' : 'openWorkspaceToStart')}</p>
                     </>
                   )}
                 </div>
               )}
-              <div class="messages" ref={messageList}>
+              <div class="mx-auto grid w-full max-w-[53rem] gap-4" ref={messageList}>
                 {inbox.allTurns.map((turn) => {
                   const isLive = turn.id === liveTurn?.id
                   const messages = turn.messages.filter(visibleMessage)
@@ -206,7 +209,7 @@ export const ChatTranscript = defineComponent({
                   const boundary = assistant === -1 ? messages.length : assistant
                   if (!messages.length && !turn.activity && !turn.error && !isLive && !inTurn) return null
                   return (
-                    <div class="transcript-turn" key={turn.id}>
+                    <div class="grid min-w-0 gap-[0.65rem]" key={turn.id}>
                       {inTurn && outgoingBubble}
                       {messages.slice(0, boundary).map((message) => renderMessage(message))}
                       <TurnProgress
@@ -215,7 +218,7 @@ export const ChatTranscript = defineComponent({
                         offline={inbox.connection === 'offline'}
                       />
                       {messages.slice(boundary).map((message) => renderMessage(message))}
-                      {turn.error && <p role={isLive ? 'alert' : undefined} class="turn-error">{turn.error}</p>}
+                      {turn.error && <p role={isLive ? 'alert' : undefined} class="text-danger-text wrap-anywhere">{turn.error}</p>}
                     </div>
                   )
                 })}

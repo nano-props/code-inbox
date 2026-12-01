@@ -1,0 +1,93 @@
+@property --sidebar-open {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
+.shell {
+  --sidebar-open: 1;
+  grid-template-columns: minmax(0, calc(var(--sidebar-width) * var(--sidebar-open))) minmax(0, 1fr);
+  transition: --sidebar-open var(--motion-pane) var(--motion-ease);
+}
+.sidebar-collapsed {
+  --sidebar-open: 0;
+}
+.sidebar-resize {
+  position: absolute;
+  grid-area: 1 / 2;
+  inset-block: 0;
+  left: 0;
+  z-index: 10;
+  width: 14px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.sidebar-resize::before {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--line) 70%, transparent);
+  content: '';
+  transition: background-color 100ms, width 100ms;
+}
+.sidebar-resize:hover::before {
+  width: 2px;
+  background: rgb(var(--goblin-accent-rgb) / 0.6);
+}
+.sidebar-resize:is(:focus-visible, [data-dragging])::before {
+  width: 2px;
+  background: rgb(var(--goblin-accent-rgb));
+}
+.shell:has(.sidebar-resize[data-dragging]) {
+  user-select: none;
+}
+
+@media (max-width: 680px) {
+  .shell {
+    --toolbar-height: 2.9rem;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    overflow: hidden;
+    transition: none;
+  }
+  .sidebar-pane,
+  .chat {
+    grid-area: 1 / 1;
+    transition: transform var(--motion-pane) var(--motion-ease);
+  }
+  .sidebar-pane {
+    transition-property: opacity, transform;
+  }
+  .sidebar {
+    position: relative;
+    width: 100%;
+    background: var(--goblin-surface-canvas);
+  }
+  .sidebar > .load-status {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+  }
+  .starting :is(.chat, .sidebar-pane) {
+    transition: none;
+  }
+  .chat {
+    z-index: 1;
+    background: var(--goblin-surface-canvas);
+    transform: translateX(100%);
+  }
+  .show-chat .sidebar-pane {
+    opacity: 0.82;
+    transform: translateX(-18%);
+  }
+  .show-chat .chat {
+    transform: translateX(0);
+  }
+}

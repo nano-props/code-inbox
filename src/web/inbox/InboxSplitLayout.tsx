@@ -2,6 +2,7 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, shallowRef,
 import type { SlotsType, VNodeChild } from 'vue'
 import { t } from '#/web/i18n/index.ts'
 import { usePreferences } from '#/web/settings/preferences-store.ts'
+import './inbox-split-layout.css'
 
 const keyboardStep = 16
 
@@ -112,10 +113,10 @@ export const InboxSplitLayout = defineComponent({
     return () => (
       <main
         ref={shell}
-        class={['shell', props.starting && 'starting', props.showChat && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}
+        class={['shell relative grid h-dvh', props.starting && 'starting', props.showChat && 'show-chat', preferences.sidebarCollapsed && 'sidebar-collapsed']}
         style={{ '--sidebar-width': `${width.value}px` }}
       >
-        <div ref={sidebar} class="sidebar-pane" inert={props.compact ? props.showChat : preferences.sidebarCollapsed}>
+        <div ref={sidebar} class="sidebar-pane flex min-w-0 min-h-0 overflow-hidden" inert={props.compact ? props.showChat : preferences.sidebarCollapsed}>
           {slots.sidebar()}
         </div>
         {canResize.value && (
@@ -138,7 +139,7 @@ export const InboxSplitLayout = defineComponent({
             onKeydown={resizeFromKeyboard}
           />
         )}
-        <section class="chat" aria-label={t('chat')} inert={props.compact && !props.showChat}>
+        <section class="chat flex flex-col min-w-0 min-h-0 bg-canvas" aria-label={t('chat')} inert={props.compact && !props.showChat}>
           {slots.chat()}
         </section>
       </main>

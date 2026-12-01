@@ -100,14 +100,14 @@ export const ModelPicker = defineComponent({
       <DropdownMenuRoot>
         <DropdownMenuTrigger asChild>
           <button
-            class="composer-option-trigger composer-model-trigger"
+            class="composer-option-trigger min-w-[min(7rem,100%)] max-w-[min(18rem,100%)] compact:min-w-[min(7rem,70%)] compact:max-w-full compact:flex-[1_1_min(7rem,70%)]"
             type="button"
             aria-label={pickerLabel.value}
             title={pickerLabel.value}
             disabled={inbox.active || inbox.draftSending || inbox.loadingThreadHistory}
           >
-            <span class="composer-model-name">{label.value}</span>
-            {effort.value && <span class="composer-model-effort">· {effort.value}</span>}
+            <span class="truncate">{label.value}</span>
+            {effort.value && <span class="flex-none text-muted compact:hidden">· {effort.value}</span>}
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
@@ -143,7 +143,7 @@ export const ModelPicker = defineComponent({
                       <DropdownMenuItem class="composer-option-item" disabled>{t('noModels')}</DropdownMenuItem>
                     )}
                   </DropdownMenuRadioGroup>
-                  <DropdownMenuSeparator class="composer-model-menu-divider" />
+                  <DropdownMenuSeparator class="h-px mt-1 mx-[0.35rem] mb-[0.1rem] bg-line" />
                   <DropdownMenuLabel class="composer-option-menu-label">{t('reasoningEffort')}</DropdownMenuLabel>
                   <DropdownMenuRadioGroup aria-label={t('reasoningEffort')} modelValue={plannedEffort.value ?? ''} onUpdate:modelValue={selectEffort}>
                     {plannedOption.value?.reasoningEfforts.map((value) => (

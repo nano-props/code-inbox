@@ -37,7 +37,7 @@ export const ApprovalModePicker = defineComponent({
         <DropdownMenuRoot>
           <DropdownMenuTrigger asChild>
             <button
-              class="composer-option-trigger composer-approval-trigger"
+              class="composer-option-trigger composer-approval-trigger max-w-full flex-none text-start wrap-anywhere compact:shrink"
               type="button"
               data-mode={mode}
               aria-label={label}
@@ -50,7 +50,7 @@ export const ApprovalModePicker = defineComponent({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
-            <DropdownMenuContent class="composer-option-menu composer-approval-menu" side="top" sideOffset={8}>
+            <DropdownMenuContent class="composer-option-menu w-[min(16.5rem,_var(--reka-dropdown-menu-content-available-width))]" side="top" sideOffset={8}>
               <ScrollArea class="menu-scroll">
                 <DropdownMenuLabel class="composer-option-menu-label">{t('workspaceApprovalMode')}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup
@@ -64,7 +64,7 @@ export const ApprovalModePicker = defineComponent({
                     <DropdownMenuRadioItem class="select-item approval-mode-item" value={value} key={value} data-mode={value}>
                       <DropdownMenuItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenuItemIndicator>
                       <span>{t(label)}</span>
-                      <span class="approval-mode-description">{t(description)}</span>
+                      <span class="block text-muted text-inbox-sm">{t(description)}</span>
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

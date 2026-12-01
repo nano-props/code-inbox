@@ -45,6 +45,9 @@ function nodeKey(node?: WorkspaceFile) {
   return node?.path ?? ''
 }
 
+const fileStatusClass = 'workspace-files-status border-be border-be-line bg-warning-surface px-3 py-[0.35rem] text-inbox-xs text-warning-text'
+const emptyFilesClass = 'flex flex-1 items-center justify-center gap-2 p-5 text-center text-inbox-sm text-muted'
+
 export const WorkspaceFilesDialog = defineComponent({
   props: {
     workspace: { type: Object as PropType<Workspace>, required: true },
@@ -196,7 +199,7 @@ export const WorkspaceFilesDialog = defineComponent({
           aria-posinset={item.bind['aria-posinset']}
           aria-label={node.name}
           aria-busy={loading || undefined}
-          class="workspace-file-row"
+          class="workspace-file-row flex w-full h-[30px] items-center gap-[0.4rem] pe-[0.45rem] cursor-pointer text-ui select-none"
           style={{ paddingInlineStart: `calc(0.55rem + min(${level - 1}, 18) * 0.75rem)` }}
           onSelect={(event) => {
             const original = event.detail.originalEvent
@@ -206,13 +209,13 @@ export const WorkspaceFilesDialog = defineComponent({
           }}
         >
           <div onDblclick={() => { if (!directory) void openFile(node.path) }}>
-            <span class="workspace-file-chevron" aria-hidden="true">
+            <span class="workspace-file-chevron grid w-3.5 place-items-center" aria-hidden="true">
               {loading ? <LoaderCircle class="file-spin" size={12} /> : directory ? <ChevronRight size={13} /> : null}
             </span>
             {directory ? <Folder size={15} aria-hidden="true" /> : node.kind === 'link'
               ? <Link size={14} aria-hidden="true" /> : <File size={14} aria-hidden="true" />}
-            <span class="workspace-file-name" title={node.name}>{node.name}</span>
-            {readError && <span class="workspace-file-read-error" role="status" title={displayError(tree.readErrors.get(node.path)!)}>!</span>}
+            <span class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre" title={node.name}>{node.name}</span>
+            {readError && <span class="text-warning-text font-bold" role="status" title={displayError(tree.readErrors.get(node.path)!)}>!</span>}
             {!directory && (
               <div class="workspace-file-actions" onClick={(event) => event.stopPropagation()}
                 onDblclick={(event) => event.stopPropagation()} onKeydown={(event) => event.stopPropagation()}>
@@ -243,16 +246,16 @@ export const WorkspaceFilesDialog = defineComponent({
 
     function renderPreviewContent(path: string) {
       const error = previewError.value
-      if (error) return <p class="workspace-files-empty" role="alert">{displayError(error)}</p>
+      if (error) return <p class={emptyFilesClass} role="alert">{displayError(error)}</p>
 
       const content = preview.value
       if (!content) {
-        return <p class="workspace-files-empty" role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>
+        return <p class={emptyFilesClass} role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>
       }
       if ('imageUrl' in content) {
         return (
-          <div class="workspace-file-image">
-            <img key={content.imageUrl} src={content.imageUrl} alt={path.split('/').at(-1) ?? path} onError={() => {
+          <div class="flex-1 min-h-0 p-3">
+            <img class="block size-full object-scale-down" key={content.imageUrl} src={content.imageUrl} alt={path.split('/').at(-1) ?? path} onError={() => {
               if (preview.value !== content) return
               releasePreviewContent()
               previewError.value = new AppError('workspaceFileImageDecodeFailed')
@@ -261,12 +264,12 @@ export const WorkspaceFilesDialog = defineComponent({
         )
       }
       return <>
-        {content.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilePreviewTruncated')}</p>}
+        {content.truncated && <p class={fileStatusClass} role="status">{t('workspaceFilePreviewTruncated')}</p>}
         {content.text ? (
-          <ScrollArea class="workspace-file-scroll" orientation="both">
-            <pre class="workspace-file-text">{content.text}</pre>
+          <ScrollArea class="workspace-file-scroll flex-1" orientation="both">
+            <pre class="p-3 font-code text-inbox-sm [tab-size:4]">{content.text}</pre>
           </ScrollArea>
-        ) : <p class="workspace-files-empty">{t('workspaceFileEmpty')}</p>}
+        ) : <p class={emptyFilesClass}>{t('workspaceFileEmpty')}</p>}
       </>
     }
 
@@ -279,14 +282,14 @@ export const WorkspaceFilesDialog = defineComponent({
         <DialogRoot open={props.open} onUpdate:open={(open) => { if (!open && !deleting.value) emit('close') }}>
           <DialogPortal>
             <DialogOverlay class="settings-overlay" />
-            <DialogContent class="settings workspace-files-dialog" onCloseAutoFocus={(event) => {
+            <DialogContent class="settings h-[min(calc(100dvh-2rem),40rem)] w-[min(calc(100%-2rem),62rem)] compact:h-[calc(100dvh-1rem)] compact:w-[calc(100%-1rem)]" onCloseAutoFocus={(event) => {
               event.preventDefault()
               emit('closed')
             }}>
-              <header class="settings-heading workspace-files-heading">
-                <FolderTree size={17} aria-hidden="true" />
-                <DialogTitle>{t('workspaceFiles')}</DialogTitle>
-                <DialogDescription asChild><p title={props.workspace.path}>{props.name}</p></DialogDescription>
+              <header class="settings-heading gap-2">
+                <FolderTree class="flex-none text-accent-text" size={17} aria-hidden="true" />
+                <DialogTitle class="flex-none">{t('workspaceFiles')}</DialogTitle>
+                <DialogDescription asChild><p class="ms-1 min-w-0 flex-1 truncate text-inbox-sm text-muted" title={props.workspace.path}>{props.name}</p></DialogDescription>
                 <button class="icon-button" type="button" title={t('workspaceFileRefresh')}
                   aria-label={t('workspaceFileRefresh')} disabled={tree.refreshing.value || deleting.value} onClick={() => refresh()}>
                   <RefreshCw size={16} class={busy ? 'file-spin' : undefined} />
@@ -297,12 +300,15 @@ export const WorkspaceFilesDialog = defineComponent({
                   </button>
                 </DialogClose>
               </header>
-              {deleteError.value && <p class="workspace-files-status" role="alert">{displayError(deleteError.value)}</p>}
-              <div class={['workspace-files-body', previewPath && 'has-preview']}>
-                <section class="workspace-files-browser" aria-label={t('workspaceFileTree')} aria-busy={busy || undefined}>
-                  {tree.status.value.stale && <p class="workspace-files-status" role="status">{t('workspaceFilesStale')}</p>}
+              {deleteError.value && <p class={fileStatusClass} role="alert">{displayError(deleteError.value)}</p>}
+              <div class={[
+                'grid min-h-0 flex-1',
+                previewPath ? 'grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] compact:grid-cols-1 compact:grid-rows-[minmax(5rem,32%)_minmax(0,1fr)]' : 'grid-cols-1',
+              ]}>
+                <section class="workspace-files-browser flex min-h-0 min-w-0 flex-col bg-raised" aria-label={t('workspaceFileTree')} aria-busy={busy || undefined}>
+                  {tree.status.value.stale && <p class={fileStatusClass} role="status">{t('workspaceFilesStale')}</p>}
                   {listing?.nodes.length ? (
-                    <ScrollArea class="workspace-file-scroll" renderViewport={({ viewport: registerViewport, content }) => (
+                    <ScrollArea class="workspace-file-scroll flex-1" renderViewport={({ viewport: registerViewport, content }) => (
                       <TreeRoot
                         asChild
                         items={listing.nodes}
@@ -314,7 +320,7 @@ export const WorkspaceFilesDialog = defineComponent({
                         onUpdate:expanded={tree.updateExpanded}
                         aria-label={t('workspaceFileTree')}
                       >
-                        <div class="scroll-area-viewport workspace-file-tree" ref={(value) => {
+                        <div class="scroll-area-viewport overflow-x-hidden overflow-y-auto py-[0.3rem] pe-[var(--scrollbar-size)]" ref={(value) => {
                           viewport.value = value instanceof HTMLDivElement ? value : undefined
                           registerViewport(value)
                         }} onScroll={(event) => {
@@ -324,16 +330,16 @@ export const WorkspaceFilesDialog = defineComponent({
                         </div>
                       </TreeRoot>
                     )} />
-                  ) : <div class="workspace-files-empty" role={failure && !listing ? 'alert' : 'status'}>
+                  ) : <div class={emptyFilesClass} role={failure && !listing ? 'alert' : 'status'}>
                     {busy && !listing ? <LoaderCircle size={18} class="file-spin" /> : <FolderTree size={18} />}
                     <span>{failure && !listing ? displayError(failure) : t(listing ? 'workspaceFilesEmpty' : 'workspaceFilesLoading')}</span>
                   </div>}
-                  {tree.status.value.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilesTruncated')}</p>}
+                  {tree.status.value.truncated && <p class={fileStatusClass} role="status">{t('workspaceFilesTruncated')}</p>}
                 </section>
                 {previewPath && (
-                  <section class="workspace-file-preview" aria-label={t('workspaceFilePreview')}>
-                    <header class="workspace-file-preview-bar">
-                      <h3 ref={previewHeading} tabindex={-1} title={previewPath}>{previewPath}</h3>
+                  <section class="flex min-h-0 min-w-0 flex-col border-s border-s-line bg-canvas compact:border-s-0 compact:border-bs compact:border-bs-edge" aria-label={t('workspaceFilePreview')}>
+                    <header class="flex min-h-[2.35rem] flex-none items-center gap-1 border-be border-be-line bg-navigation py-[0.15rem] pr-[0.45rem] pl-3">
+                      <h3 class="min-w-0 flex-1 overflow-hidden font-code text-inbox-sm text-ellipsis whitespace-pre" ref={previewHeading} tabindex={-1} title={previewPath}>{previewPath}</h3>
                       <button class="icon-button" type="button" title={t('workspaceFileDownload')}
                         aria-label={t('workspaceFileDownload')} onClick={() => download(previewPath)}><Download size={15} /></button>
                       <button class="icon-button" type="button" title={t('workspaceFilePreviewClose')}
@@ -347,14 +353,14 @@ export const WorkspaceFilesDialog = defineComponent({
                 if (!open && !deleting.value) deleteOpen.value = false
               }}>
                 <AlertDialogPortal>
-                  <AlertDialogOverlay class="settings-overlay workspace-file-confirm-overlay" />
-                  <AlertDialogContent class="settings workspace-file-confirm" onCloseAutoFocus={restoreDeleteFocus}>
+                  <AlertDialogOverlay class="settings-overlay" />
+                  <AlertDialogContent class="settings" onCloseAutoFocus={restoreDeleteFocus}>
                     <header class="settings-heading"><AlertDialogTitle>{t('workspaceFileDelete')}</AlertDialogTitle></header>
                     <ScrollArea contentClass="workspace-form">
-                      <AlertDialogDescription>{t('workspaceFileDeleteWarning')}</AlertDialogDescription>
-                      <code class="workspace-file-confirm-path">{deleteTarget.value?.node.path}</code>
+                      <AlertDialogDescription class="text-muted">{t('workspaceFileDeleteWarning')}</AlertDialogDescription>
+                      <code class="wrap-anywhere whitespace-break-spaces">{deleteTarget.value?.node.path}</code>
                     </ScrollArea>
-                    <footer class="workspace-form-actions workspace-file-confirm-actions">
+                    <footer class="workspace-form-actions flex-none border-t border-t-line px-[0.85rem] py-[0.55rem]">
                       <AlertDialogCancel asChild><button class="quiet-button" type="button" disabled={deleting.value}>{t('cancel')}</button></AlertDialogCancel>
                       <button class="small-primary destructive-button" type="button" aria-disabled={deleting.value || undefined}
                         onClick={() => void deleteFile()}>{t(deleting.value ? 'workspaceFileDeleting' : 'workspaceFileDelete')}</button>

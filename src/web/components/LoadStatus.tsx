@@ -12,7 +12,10 @@ export const LoadStatus = defineComponent({
     retryWhileLoading: Boolean,
   },
   setup: (props) => () => (
-    <div class={['load-status', props.error ? 'load-error' : 'loading']}>
+    <div class={[
+      'load-status self-center text-center text-ui',
+      props.error ? 'grid justify-items-center gap-[0.4rem] text-danger-text wrap-anywhere' : 'loading text-muted',
+    ]}>
       {props.error
         ? <p role="alert">{displayError(props.error)}</p>
         : <p role="status">{t(props.label)}</p>}

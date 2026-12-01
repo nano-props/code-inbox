@@ -120,8 +120,8 @@ const ScrollbarTrack = defineComponent({
       }
       return (
         <ScrollAreaScrollbar orientation={props.orientation} asChild>
-          <div class="scroll-area-track" {...trackHandlers}>
-            <ScrollAreaThumb class="scroll-area-thumb" />
+          <div class="scroll-area-track z-1 flex p-[2px] touch-none select-none" {...trackHandlers}>
+            <ScrollAreaThumb class="scroll-area-thumb flex-1 rounded-full bg-[color:color-mix(in_srgb,_var(--muted)_40%,_transparent)] [transition:background-color_var(--motion-fast)_var(--motion-ease)]" />
           </div>
         </ScrollAreaScrollbar>
       )

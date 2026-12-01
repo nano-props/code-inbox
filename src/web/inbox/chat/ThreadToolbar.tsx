@@ -37,10 +37,11 @@ export const ThreadToolbar = defineComponent({
       if ((await inbox.renameThread(name.value.trim())) && version === inbox.navigation) finishRename()
     }
 
-    return () => props.starting ? <header class="chat-heading" aria-hidden="true" /> : (
-      <header class="chat-heading">
+    const headingClass = 'chat-heading flex h-(--toolbar-height) flex-none items-center gap-[0.45rem] border-b border-b-line bg-raised px-[0.65rem]'
+    return () => props.starting ? <header class={headingClass} aria-hidden="true" /> : (
+      <header class={headingClass}>
         <button
-          class="icon-button mobile-back"
+          class="icon-button hidden items-center justify-center compact:flex"
           title={t('threads')}
           aria-label={t('backToThreads')}
           onClick={() => emit('back')}
@@ -48,7 +49,7 @@ export const ThreadToolbar = defineComponent({
           <ArrowLeft size={18} />
         </button>
         <button
-          class="icon-button sidebar-toggle"
+          class="icon-button compact:hidden"
           type="button"
           aria-controls="thread-sidebar"
           aria-expanded={!preferences.sidebarCollapsed}
@@ -58,12 +59,12 @@ export const ThreadToolbar = defineComponent({
         >
           {preferences.sidebarCollapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
         </button>
-        <span class="toolbar-divider" aria-hidden="true" />
+        <span class="h-[0.9rem] w-px flex-none bg-line compact:hidden" aria-hidden="true" />
         {editing.value ? (
-          <form class="rename" onSubmit={rename}>
+          <form class="rename flex flex-1 min-w-0 items-center gap-[0.2rem]" onSubmit={rename}>
             <input
               ref={titleInput}
-              class="rename-input"
+              class="w-[min(28rem,_100%)] min-w-0 py-[0.2rem] px-[0.45rem] border border-input-edge rounded-md bg-control text-ui compact:text-inbox-base"
               aria-label={t('threadTitle')}
               value={name.value}
               maxlength={120}
@@ -81,7 +82,7 @@ export const ThreadToolbar = defineComponent({
           </form>
         ) : (
           <>
-            {(!inbox.selectedThreadId || inbox.selectedThread) && <h1 title={inbox.threadTitle}>{inbox.threadTitle}</h1>}
+            {(!inbox.selectedThreadId || inbox.selectedThread) && <h1 class="truncate text-ui font-semibold" title={inbox.threadTitle}>{inbox.threadTitle}</h1>}
             {!inbox.showArchived && inbox.selectedThreadId && inbox.selectedThread && (
               <button
                 class="icon-button"

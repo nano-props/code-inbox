@@ -261,3 +261,48 @@ html[data-color-theme='github'][data-theme='dark'] {
   --goblin-shadow-lg: 0 18px 48px rgb(1 4 9 / 0.5);
   --overlay-scrim: rgb(1 4 9 / 0.55);
 }
+
+@theme inline {
+  --color-canvas: var(--goblin-surface-canvas);
+  --color-navigation: var(--goblin-surface-navigation);
+  --color-raised: var(--goblin-surface-raised);
+  --color-overlay: var(--goblin-surface-overlay);
+  --color-muted-surface: var(--goblin-surface-muted);
+  --color-hover: var(--goblin-surface-hover);
+  --color-control: var(--goblin-surface-control);
+  --color-control-hover: var(--goblin-surface-control-hover);
+  --color-ink: var(--goblin-text-primary);
+  --color-muted: var(--goblin-text-secondary);
+  --color-accent-border: var(--goblin-accent-border);
+  --color-accent-surface: var(--goblin-accent-surface);
+  --color-accent-text: var(--goblin-accent-text);
+  --color-accent-selection: var(--goblin-accent-selection);
+  --color-line: var(--line);
+  --color-edge: var(--border);
+  --color-input-edge: var(--input-border);
+  --color-action-primary: var(--goblin-action-primary);
+  --color-action-foreground: var(--goblin-action-primary-foreground);
+  --color-overlay-scrim: var(--overlay-scrim);
+  --color-danger-text: var(--goblin-status-danger-text);
+  --color-danger-border: var(--goblin-status-danger-border);
+  --color-danger-surface: var(--goblin-status-danger-surface);
+  --color-warning-text: var(--goblin-status-warning-text);
+  --color-warning-border: var(--goblin-status-warning-border);
+  --color-warning-surface: var(--goblin-status-warning-surface);
+  --color-success-text: var(--goblin-status-success-text);
+
+  --text-inbox-xs: var(--font-size-xs);
+  --text-inbox-sm: var(--font-size-sm);
+  --text-inbox-base: var(--font-size-base);
+  --text-ui: var(--font-size-ui);
+  --text-message: var(--font-size-message);
+  --text-code: var(--font-size-code);
+  --font-code: var(--font-family-mono);
+  --leading-message: var(--line-height-message);
+  --leading-code: var(--line-height-code);
+
+  --radius-panel: var(--radius);
+  --shadow-inbox-xs: var(--goblin-shadow-xs);
+  --shadow-inbox-md: var(--goblin-shadow-md);
+  --shadow-inbox-lg: var(--goblin-shadow-lg);
+}

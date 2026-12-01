@@ -79,8 +79,8 @@ export const ThreadActions = defineComponent({
               </header>
               <ScrollArea class="dialog-scroll">
                 <div class="workspace-form">
-                  <DialogDescription>{t('deleteThreadWarning', { name: threadTitleFor(props.thread) })}</DialogDescription>
-                  {error.value && <p class="workspace-form-error" role="alert">{displayError(error.value)}</p>}
+                  <DialogDescription class="text-muted">{t('deleteThreadWarning', { name: threadTitleFor(props.thread) })}</DialogDescription>
+                  {error.value && <p class="text-danger-text" role="alert">{displayError(error.value)}</p>}
                   <div class="workspace-form-actions">
                     <DialogClose asChild>
                       <button type="button" class="quiet-button" disabled={busy.value}>{t('cancel')}</button>

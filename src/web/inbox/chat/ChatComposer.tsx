@@ -58,17 +58,17 @@ export const ChatComposer = defineComponent({
     })
 
     return () => (
-      <div class="composer-zone">
+      <div class="mx-auto w-[min(calc(100%-2*var(--transcript-inset)),53rem)] pt-2 pb-[max(0.9rem,env(safe-area-inset-bottom))]">
         {!!(inbox.live.approvals.length || inbox.error) && (
-          <ScrollArea class="composer-notices">
+          <ScrollArea class="max-h-[min(22rem,40dvh)]">
             {inbox.live.approvals.map((approval) => (
               <ApprovalCard key={approval.id} approval={approval} onDecide={(accept) => void inbox.decideApproval(approval.id, accept)} />
             ))}
             {inbox.error && (
-              <div class="error" role="alert">
-                <CircleAlert size={16} />
-                <span>{displayError(inbox.error)}</span>
-                <button class="icon-button" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
+              <div class="mb-2 flex items-center gap-[0.4rem] rounded-panel border border-danger-border bg-danger-surface px-[0.65rem] py-[0.55rem] text-ui text-danger-text" role="alert">
+                <CircleAlert class="flex-none" size={16} />
+                <span class="flex-1 wrap-anywhere">{displayError(inbox.error)}</span>
+                <button class="icon-button size-[1.55rem]" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
                   <X size={15} />
                 </button>
               </div>
@@ -76,7 +76,10 @@ export const ChatComposer = defineComponent({
           </ScrollArea>
         )}
         <form
-          class="composer"
+          class={[
+            'composer relative flex flex-col gap-[0.35rem] rounded-panel bg-overlay p-[0.42rem] shadow-inbox-md',
+            'border border-[color:color-mix(in_srgb,var(--border)_70%,transparent)]',
+          ]}
           v-show={Boolean(inbox.activeWorkspaceId) && !inbox.showArchived}
           onDragenter={previewFileDrag}
           onDragover={previewFileDrag}
@@ -95,7 +98,10 @@ export const ChatComposer = defineComponent({
           }}
         >
           {isFileDragOver.value && (
-            <div class="composer-drop-hint">{t('dropAttachments')}</div>
+            <div class={[
+              'composer-drop-hint pointer-events-none absolute inset-1 z-2 flex items-center justify-center border-2 border-dashed border-action-primary p-2 text-center text-inbox-xs font-medium text-ink',
+              'rounded-[calc(var(--radius)-0.25rem)] bg-[color:color-mix(in_srgb,var(--goblin-surface-overlay)_90%,transparent)]',
+            ]}>{t('dropAttachments')}</div>
           )}
           <input
             ref={picker}
@@ -111,14 +117,14 @@ export const ChatComposer = defineComponent({
           {inbox.draftFiles.length > 0 && (
             <AttachmentChips names={inbox.draftFiles.map((file) => attachmentName(file.name))} onRemove={inbox.removeAttachment} />
           )}
-          <ScrollArea class="composer-scroll" renderViewport={({ viewport, content }) => (
+          <ScrollArea renderViewport={({ viewport, content }) => (
             <>
               <textarea
                 ref={(value) => {
                   composer.value = value instanceof HTMLTextAreaElement ? value : undefined
                   viewport(value)
                 }}
-                class="scroll-area-viewport"
+                class="scroll-area-viewport field-sizing-content max-h-[min(14rem,28dvh)] min-h-[2.35rem] w-full min-w-0 resize-none overflow-y-auto py-[0.35rem] ps-[0.4rem] pe-[calc(0.4rem+var(--scrollbar-size))] text-inbox-base"
                 rows={1}
                 enterkeyhint="send"
                 maxlength={32000}
@@ -139,16 +145,16 @@ export const ChatComposer = defineComponent({
                   }
                 }}
               />
-              <span class="composer-scroll-content" aria-hidden="true" ref={(value) => {
+              <span class="absolute inset-be-0 start-0 w-px invisible" aria-hidden="true" ref={(value) => {
                 composerContent.value = value instanceof HTMLElement ? value : undefined
                 content(value)
               }} />
             </>
           )} />
-          <div class="composer-toolbar">
+          <div class="flex flex-wrap items-center gap-[0.35rem]">
             <button
               type="button"
-              class="icon-button attach-button"
+              class="icon-button attach-button size-8"
               aria-label={t('attachFiles')}
               title={t('attachFiles')}
               disabled={inbox.draftSending}
@@ -157,11 +163,11 @@ export const ChatComposer = defineComponent({
               <Paperclip size={18} aria-hidden="true" />
             </button>
             <ModelPicker />
-            <div class="composer-actions">
+            <div class="contents compact:ms-auto compact:flex compact:max-w-full compact:items-center compact:gap-[inherit]">
               <ApprovalModePicker />
               {inbox.active ? (
                 <button
-                  class="send-button stop"
+                  class="send-button stop ms-auto"
                   type="button"
                   aria-label={t('stopReply')}
                   title={t('stopReply')}
@@ -171,7 +177,7 @@ export const ChatComposer = defineComponent({
                 </button>
               ) : (
                 <button
-                  class="send-button"
+                  class="send-button ms-auto"
                   type="submit"
                   aria-label={t('sendMessage')}
                   title={t('sendMessage')}

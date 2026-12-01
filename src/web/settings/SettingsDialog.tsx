@@ -42,15 +42,15 @@ const SettingSelect = defineComponent<SettingSelectProps>({
       <div class="settings-row">
         <span id={props.id}>{props.label}</span>
         <SelectRoot modelValue={props.value} onUpdate:modelValue={props.onChange}>
-          <SelectTrigger class="select-control" aria-labelledby={props.id}>
+          <SelectTrigger class="flex min-w-28 items-center justify-between gap-[0.65rem] rounded-md border border-input-edge bg-control px-2 py-[0.23rem] shadow-inbox-xs [&:hover]:bg-control-hover" aria-labelledby={props.id}>
             <SelectValue />
             <SelectIcon asChild>
-              <ChevronDown size={14} />
+              <ChevronDown class="text-muted" size={14} />
             </SelectIcon>
           </SelectTrigger>
           <SelectPortal>
             <SelectContent class="select-menu" position="popper" align="end" sideOffset={4}>
-              <ScrollArea class="menu-scroll select-scroll" renderViewport={({ viewport, content }) => (
+              <ScrollArea class="menu-scroll max-h-[max(0px,_calc(var(--reka-select-content-available-height,_100dvh)_-_0.4rem_-_2px))]" renderViewport={({ viewport, content }) => (
                 <SelectViewport ref={viewport} class="scroll-area-viewport">
                   <div ref={content}>
                     {props.options.map((item) => (
@@ -109,7 +109,7 @@ export const SettingsDialog = defineComponent({
               </DialogClose>
             </header>
             <DialogDescription class="sr-only">{t('settingsDescription')}</DialogDescription>
-            <ScrollArea class="dialog-scroll" contentClass="settings-body">
+            <ScrollArea class="dialog-scroll" contentClass="py-[0.55rem] px-[0.8rem]">
               <SettingSelect
                 id="settings-palette"
                 label={t('themePreset')}
@@ -133,19 +133,19 @@ export const SettingsDialog = defineComponent({
               />
               <div class="settings-row">
                 <span>{t('version')}</span>
-                <span class="settings-version" role="status">
+                <span class="text-muted text-end" role="status">
                   {version.value === undefined ? t('loading')
                     : version.value === null ? t('versionUnavailable')
                     : <code>{version.value}</code>}
                 </span>
               </div>
               {session.phase === 'ready' && (
-                <div class="settings-row settings-account">
+                <div class="settings-row flex-col items-stretch justify-center">
                   <button class="quiet-button" type="button" disabled={session.busy} onClick={() => void session.signOut()}>
                     <LogOut size={16} aria-hidden="true" />
                     {t('signOut')}
                   </button>
-                  {session.error && <p class="settings-account-error" role="alert">{displayError(session.error)}</p>}
+                  {session.error && <p class="pt-0 px-[0.55rem] pb-[0.35rem] text-danger-text text-inbox-sm wrap-anywhere" role="alert">{displayError(session.error)}</p>}
                 </div>
               )}
             </ScrollArea>

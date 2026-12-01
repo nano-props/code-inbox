@@ -13,46 +13,46 @@ export const ApprovalCard = defineComponent({
     return () => {
       const { approval } = props
       return (
-        <div class="approval">
-          <strong>{t(approval.kind)}</strong>
+        <div class="mb-2 rounded-panel border border-warning-border bg-warning-surface px-[0.65rem] py-[0.55rem] text-ui">
+          <strong class="text-warning-text">{t(approval.kind)}</strong>
           {approval.kind === 'runCommand' ? (
-            <details class="approval-disclosure">
-              <summary>
+            <details class="approval-disclosure min-w-0 mt-[0.4rem] border border-warning-border rounded-md bg-control">
+              <summary class="flex list-none items-center gap-[0.35rem] rounded-[inherit] px-2 py-[0.35rem] font-semibold [&:hover]:bg-hover">
                 <ChevronRight size={15} aria-hidden="true" />
                 {t('approvalCommandDetails')}
               </summary>
-              <ScrollArea class="approval-disclosure-scroll" contentClass="approval-disclosure-body" viewportLabel={t('approvalCommandDetails')}>
-                {approval.reason && <p>{approval.reason}</p>}
-                <dl class="approval-details">
-                  <dt>{t('approvalWorkingDirectory')}</dt>
-                  <dd>{approval.cwd ? <code>{approval.cwd}</code> : t('approvalDetailsUnavailable')}</dd>
-                  <dt>{t('approvalCommand')}</dt>
-                  <dd>{approval.command ? <pre><code>{approval.command}</code></pre> : t('approvalDetailsUnavailable')}</dd>
+              <ScrollArea class="approval-disclosure-scroll max-h-[min(32dvh,_12rem)] border-t border-t-line" contentClass="py-[0.4rem] px-[0.6rem] wrap-anywhere" viewportLabel={t('approvalCommandDetails')}>
+                {approval.reason && <p class="my-[0.2rem] wrap-anywhere">{approval.reason}</p>}
+                <dl class="approval-details m-0">
+                  <dt class="font-semibold">{t('approvalWorkingDirectory')}</dt>
+                  <dd class="m-0 wrap-anywhere">{approval.cwd ? <code>{approval.cwd}</code> : t('approvalDetailsUnavailable')}</dd>
+                  <dt class="font-semibold">{t('approvalCommand')}</dt>
+                  <dd class="m-0 wrap-anywhere">{approval.command ? <pre class="text-code leading-code whitespace-pre-wrap"><code>{approval.command}</code></pre> : t('approvalDetailsUnavailable')}</dd>
                 </dl>
               </ScrollArea>
             </details>
           ) : (
             <>
-              {approval.reason && <p>{approval.reason}</p>}
+              {approval.reason && <p class="my-[0.2rem] wrap-anywhere">{approval.reason}</p>}
               {approval.grantRoot && (
-                <details class="approval-disclosure">
-                  <summary>
+                <details class="approval-disclosure min-w-0 mt-[0.4rem] border border-warning-border rounded-md bg-control">
+                  <summary class="flex list-none items-center gap-[0.35rem] rounded-[inherit] px-2 py-[0.35rem] font-semibold [&:hover]:bg-hover">
                     <ChevronRight size={15} aria-hidden="true" />
                     {t('approvalWritableRoot')}
                   </summary>
-                  <ScrollArea class="approval-disclosure-scroll" contentClass="approval-disclosure-body" viewportLabel={t('approvalWritableRoot')}>
+                  <ScrollArea class="approval-disclosure-scroll max-h-[min(32dvh,_12rem)] border-t border-t-line" contentClass="py-[0.4rem] px-[0.6rem] wrap-anywhere" viewportLabel={t('approvalWritableRoot')}>
                     <code>{approval.grantRoot}</code>
                   </ScrollArea>
                 </details>
               )}
               {approval.changes?.length ? (
-                <ScrollArea class="approval-files">
+                <ScrollArea class="max-h-32">
                   <FileChangeList changes={approval.changes} />
                 </ScrollArea>
-              ) : <p>{t('approvalFileListUnavailable')}</p>}
+              ) : <p class="my-[0.2rem] wrap-anywhere">{t('approvalFileListUnavailable')}</p>}
             </>
           )}
-          <div class="approval-actions">
+          <div class="flex justify-end gap-[0.35rem] mt-[0.4rem]">
             <button class="quiet-button" onClick={() => emit('decide', false)}>{t('decline')}</button>
             <button class="small-primary" onClick={() => emit('decide', true)}>{t('allowOnce')}</button>
           </div>

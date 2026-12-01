@@ -18,18 +18,19 @@ export const LoginScreen = defineComponent({
     }
 
     return () => (
-      <ScrollArea class="login-scroll">
-        <main class="login-screen">
-          <section class="login-panel" aria-labelledby="login-title">
-            <div class="login-heading">
+      <ScrollArea class="h-dvh">
+        <main class="grid min-h-dvh place-items-center p-4 bg-navigation">
+          <section class="w-[min(100%,_23rem)] overflow-hidden border border-edge rounded-xl bg-raised shadow-inbox-lg" aria-labelledby="login-title">
+            <div class="flex items-center gap-[0.45rem] py-[0.7rem] px-[0.95rem] border-b border-b-line bg-navigation">
               <img class="brand-icon" src={inboxIcon} alt="" />
-              <h1 id="login-title">Code Inbox</h1>
+              <h1 id="login-title" class="text-ui font-semibold">Code Inbox</h1>
             </div>
-            <form class="login-form" onSubmit={submit}>
-              <h2>{t('signIn')}</h2>
-              <label for="login-password">{t('password')}</label>
+            <form class="grid gap-[0.45rem] p-4 text-ui" onSubmit={submit}>
+              <h2 class="mb-[0.3rem] text-inbox-base font-semibold">{t('signIn')}</h2>
+              <label class="font-semibold" for="login-password">{t('password')}</label>
               <input
                 id="login-password"
+                class="mb-[0.35rem] min-h-9 w-full rounded-md border border-input-edge bg-control px-[0.55rem] py-[0.35rem] text-inbox-base"
                 name="password"
                 type="password"
                 autocomplete="current-password"
@@ -38,12 +39,12 @@ export const LoginScreen = defineComponent({
                 required
               />
               {session.error && (
-                <p class="login-error" role="alert">
-                  <CircleAlert size={15} />
+                <p class="flex items-center gap-[0.35rem] text-danger-text" role="alert">
+                  <CircleAlert class="flex-none" size={15} />
                   {displayError(session.error)}
                 </p>
               )}
-              <button class="small-primary" type="submit" disabled={session.busy}>
+              <button class="small-primary mt-[0.35rem] min-h-9" type="submit" disabled={session.busy}>
                 {session.busy ? t('signingIn') : t('signIn')}
               </button>
             </form>

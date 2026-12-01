@@ -84,7 +84,7 @@ export const ThreadSidebar = defineComponent({
     onUnmounted(() => window.removeEventListener('keydown', keyboardShortcut))
 
     const renderSidebar = (content: VNodeChild) => (
-      <aside id="thread-sidebar" class="sidebar" aria-label={t('threads')}>
+      <aside id="thread-sidebar" class="sidebar flex flex-col min-w-0 min-h-0 flex-none w-(--sidebar-width) bg-navigation" aria-label={t('threads')}>
         <SidebarBrand />
         {slots.default?.()}
         {content}
@@ -93,17 +93,17 @@ export const ThreadSidebar = defineComponent({
 
     return () => renderSidebar(props.starting ? null : (
       <>
-        <ScrollArea class="sidebar-scroll">
+        <ScrollArea class="sidebar-scroll flex-1">
           <WorkspaceNavigation />
-          <div class="sidebar-tools">
-            <button class="new-button" disabled={!inbox.activeWorkspaceId} onClick={() => void inbox.openDraft()}>
-              <Plus size={16} /> {t('newThread')}
+          <div class="pt-2 px-[0.45rem] pb-[0.05rem]">
+            <button class="new-button flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] min-h-9 py-[0.3rem] px-[0.55rem] text-ui font-semibold" disabled={!inbox.activeWorkspaceId} onClick={() => void inbox.openDraft()}>
+              <Plus class="text-accent-text" size={16} /> {t('newThread')}
             </button>
             <div class="navigator-heading">
               <h2>{t(inbox.showArchived ? 'archivedThreads' : 'threads')}</h2>
-              <div class="thread-tools">
+              <div class="flex gap-[0.1rem]">
                 <button
-                  class="icon-button"
+                  class="icon-button aria-pressed:[&:not(:hover:enabled)]:bg-accent-selection aria-pressed:[&:not(:hover:enabled)]:text-accent-text"
                   type="button"
                   aria-label={t('archivedThreads')}
                   title={t('archivedThreads')}
@@ -129,10 +129,11 @@ export const ThreadSidebar = defineComponent({
               </div>
             </div>
             <Transition name="thread-filter">
-              <label id="thread-filter" class="search" v-show={searchOpen.value}>
-                <Search size={15} />
+              <label id="thread-filter" class="search flex items-center gap-[0.45rem] mx-[0.15rem] mb-[0.35rem] px-2 min-h-8 border border-input-edge rounded-md bg-control text-muted" v-show={searchOpen.value}>
+                <Search class="flex-none" size={15} />
                 <input
                   ref={searchInput}
+                  class="w-full min-w-0 text-ui text-ink compact:text-inbox-base"
                   aria-label={t('filterLoadedThreads')}
                   placeholder={t('filterThreads')}
                   value={filter.value}
@@ -150,22 +151,22 @@ export const ThreadSidebar = defineComponent({
           </div>
           <nav
             ref={list}
-            class="thread-list"
+            class="thread-list pt-[0.1rem] px-[0.45rem] pb-[0.55rem]"
             aria-label={t(inbox.showArchived ? 'archivedThreads' : 'recentThreads')}
           >
             {visibleThreads.value.map((thread) => (
               <div class="sidebar-row" key={thread.id} data-thread-id={thread.id}>
                 <button
-                  class={['thread', inbox.selectedThreadId === thread.id && 'is-selected']}
+                  class={['thread flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] py-[0.3rem] px-[0.55rem] min-h-[2.15rem] compact:min-h-[2.55rem]', inbox.selectedThreadId === thread.id && 'is-selected']}
                   aria-current={inbox.selectedThreadId === thread.id ? 'page' : undefined}
                   onClick={() => void inbox.openThread(thread.id)}
                 >
-                  <span class="thread-icon">
+                  <span class="thread-icon grid place-items-center flex-none text-muted w-4">
                     <MessageCircle size={16} />
                   </span>
-                  <span class="thread-copy">
-                    <strong>{threadTitleFor(thread)}</strong>
-                    {thread.preview && thread.preview !== threadTitleFor(thread) && <small>{thread.preview}</small>}
+                  <span class="grid flex-1 min-w-0">
+                    <strong class="truncate text-ui font-semibold">{threadTitleFor(thread)}</strong>
+                    {thread.preview && thread.preview !== threadTitleFor(thread) && <small class="truncate text-inbox-xs text-muted">{thread.preview}</small>}
                   </span>
                 </button>
                 <ThreadActions thread={thread} />
@@ -174,22 +175,22 @@ export const ThreadSidebar = defineComponent({
             {!props.compact && inbox.threadsPhase === 'loading' && !inbox.threads.length && <LoadStatus />}
             {inbox.threadsPhase === 'error' && <LoadStatus error={inbox.threadsError} retry={inbox.refreshThreadList} />}
             {inbox.threadsPhase === 'ready' && !visibleThreads.value.length && (
-              <p class="no-threads">
+              <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">
                 {t(filter.value ? 'noMatchingThreads' : inbox.showArchived ? 'noArchivedThreads' : 'noThreads')}
               </p>
             )}
             {inbox.threadCursor && (
-              <button class="quiet-button more-threads" disabled={inbox.loadingMoreThreads} onClick={() => void inbox.loadMoreThreads()}>
+              <button class="quiet-button m-[0.4rem]" disabled={inbox.loadingMoreThreads} onClick={() => void inbox.loadMoreThreads()}>
                 {t(inbox.loadingMoreThreads ? 'loading' : 'loadMore')} <ChevronDown size={15} />
               </button>
             )}
           </nav>
         </ScrollArea>
-        <div class="sidebar-bottom">
-          <div class="connection-label" role="status">
+        <div class="flex items-center gap-[0.45rem] min-h-(--toolbar-height) border-t border-t-line py-[0.2rem] pr-[0.55rem] pl-[0.65rem]">
+          <div class="flex flex-1 items-center gap-[0.35rem] min-w-0 text-muted text-inbox-sm" role="status">
             {inbox.activeWorkspaceId && (
               <>
-                <span class={['connection', inbox.connection]} />
+                <span class={['ms-[0.1rem] me-[0.15rem] size-[0.45rem] flex-none rounded-[50%]', inbox.connection === 'online' ? 'bg-success-text' : 'bg-warning-text']} />
                 {{ online: t('connected'), offline: t('reconnecting'), connecting: t('connecting') }[inbox.connection]}
               </>
             )}
