@@ -101,7 +101,7 @@ export const zh = {
   threadActions: '「{name}」的线程操作',
   archiveThread: '归档线程',
   restoreThread: '取消归档',
-  deleteThread: '永久删除线程',
+  deleteThread: '删除线程',
   deleteThreadWarning: '永久删除「{name}」和它创建的所有子线程？此操作无法撤销。',
   loadMore: '加载更多',
   showSidebar: '显示侧栏',

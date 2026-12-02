@@ -101,7 +101,7 @@ export const ko = {
   threadActions: '‘{name}’ 스레드 메뉴',
   archiveThread: '스레드 보관',
   restoreThread: '보관 해제',
-  deleteThread: '스레드 영구 삭제',
+  deleteThread: '스레드 삭제',
   deleteThreadWarning: '‘{name}’ 및 이 스레드에서 생성된 하위 스레드를 영구 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.',
   loadMore: '더 불러오기',
   showSidebar: '사이드바 표시',

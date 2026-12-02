@@ -101,7 +101,7 @@ export const ja = {
   threadActions: '「{name}」の操作',
   archiveThread: 'スレッドをアーカイブ',
   restoreThread: 'アーカイブを解除',
-  deleteThread: 'スレッドを完全に削除',
+  deleteThread: 'スレッドを削除',
   deleteThreadWarning: '「{name}」とそこから作成された子スレッドを完全に削除しますか？この操作は取り消せません。',
   loadMore: 'さらに読み込む',
   showSidebar: 'サイドバーを表示',
