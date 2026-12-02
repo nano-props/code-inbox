@@ -200,7 +200,7 @@ export const WorkspaceNavigation = defineComponent({
                     </button>
                   </DialogClose>
                 </header>
-                <ScrollArea class="dialog-scroll">
+                <ScrollArea>
                   <form class="workspace-form" onSubmit={add}>
                     <DialogDescription class="text-muted">{t('workspaceDescription')}</DialogDescription>
                     <label for="workspace-path" class="font-semibold">{t('workspaceDirectory')}</label>
@@ -344,7 +344,7 @@ export const WorkspaceNavigation = defineComponent({
                           </button>
                         </DialogClose>
                       </header>
-                      <ScrollArea class="dialog-scroll">
+                      <ScrollArea>
                         <DialogDescription as="dl" class="grid gap-3 p-[0.85rem] text-ui">
                           <div>
                             <dt class="mb-1 text-muted">{t('workspaceName')}</dt>

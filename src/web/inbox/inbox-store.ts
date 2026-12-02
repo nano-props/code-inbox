@@ -1146,7 +1146,6 @@ export const useInbox = defineStore('inbox', () => {
     backendAvailability,
     hasActiveBackend,
     refreshBackendAvailability,
-    threadScope,
     canArchive,
     canDelete,
     canList,

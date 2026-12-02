@@ -64,7 +64,7 @@ export const SettingsDialog = defineComponent({
               </DialogClose>
             </header>
             <DialogDescription class="sr-only">{t('settingsDescription')}</DialogDescription>
-            <ScrollArea class="dialog-scroll" contentClass="py-[0.55rem] px-[0.8rem]">
+            <ScrollArea contentClass="py-[0.55rem] px-[0.8rem]">
               <SelectField
                 id="settings-palette"
                 label={t('themePreset')}
