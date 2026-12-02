@@ -1,4 +1,4 @@
-import { ChevronRight, Download, File, Folder, FolderTree, Link, LoaderCircle, RefreshCw, Trash2, X } from '@lucide/vue'
+import { FolderTree, LoaderCircle, RefreshCw, X } from '@lucide/vue'
 import {
   AlertDialogCancel,
   AlertDialogContent,
@@ -14,7 +14,6 @@ import {
   DialogOverlay,
   DialogRoot,
   DialogTitle,
-  TreeItem,
   TreeRoot,
   TreeVirtualizer,
 } from 'reka-ui'
@@ -22,19 +21,16 @@ import { defineComponent, nextTick, onBeforeUnmount, onMounted, watch, ref, shal
 import type { PropType } from 'vue'
 import type { Workspace } from '#/shared/workspaces.ts'
 import { AppError } from '#/shared/errors.ts'
-import type { WorkspaceFile, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
+import type { WorkspaceFile } from '#/shared/workspace-files.ts'
 import { api } from '#/web/api-client.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
-import { SidebarActionItem, SidebarActionMenu } from '#/web/components/SidebarActionMenu.tsx'
+import { WorkspaceFileTreeRow } from '#/web/inbox/workspaces/WorkspaceFileTreeRow.tsx'
+import type { TreeRow } from '#/web/inbox/workspaces/WorkspaceFileTreeRow.tsx'
+import { WorkspaceFilePreview } from '#/web/inbox/workspaces/WorkspaceFilePreview.tsx'
+import type { FilePreview } from '#/web/inbox/workspaces/WorkspaceFilePreview.tsx'
 import { useWorkspaceFileTree } from '#/web/inbox/workspaces/workspace-file-tree.ts'
 import { asError, displayError, t } from '#/web/i18n/index.ts'
 import './workspace-files.css'
-
-interface TreeRow {
-  level: number
-  value: WorkspaceFile
-  bind: { 'aria-setsize': number; 'aria-posinset': number }
-}
 
 type DeleteTarget = {
   node: WorkspaceFile
@@ -44,9 +40,6 @@ type DeleteTarget = {
 function nodeKey(node?: WorkspaceFile) {
   return node?.path ?? ''
 }
-
-const fileStatusClass = 'workspace-files-status border-be border-be-line bg-warning-surface px-3 py-[0.35rem] text-inbox-xs text-warning-text'
-const emptyFilesClass = 'flex flex-1 items-center justify-center gap-2 p-5 text-center text-inbox-sm text-muted'
 
 export const WorkspaceFilesDialog = defineComponent({
   props: {
@@ -62,14 +55,13 @@ export const WorkspaceFilesDialog = defineComponent({
     const closeButton = ref<HTMLButtonElement>()
     const previewHeading = ref<HTMLElement>()
     const restoringScroll = ref(true)
-    const preview = shallowRef<WorkspaceFileTextPreview | { imageUrl: string }>()
+    const preview = shallowRef<FilePreview>()
     const previewError = shallowRef<Error>()
     const deleteTarget = shallowRef<DeleteTarget>()
     const deleteOpen = ref(false)
     const deleting = ref(false)
     const deleteError = shallowRef<Error>()
     let previewRequest: AbortController | undefined
-    let menuHandoffPath: string | undefined
 
     onMounted(async () => {
       if (tree.saved.previewPath) void openFile(tree.saved.previewPath, false)
@@ -143,12 +135,12 @@ export const WorkspaceFilesDialog = defineComponent({
     }
 
     function confirmDelete(node: WorkspaceFile, trigger: HTMLButtonElement | null) {
-      if (deleteTarget.value) return
+      if (deleteTarget.value) return false
       tree.saved.selectedPath = node.path
-      menuHandoffPath = node.path
       deleteError.value = undefined
       deleteTarget.value = { node, trigger }
       deleteOpen.value = true
+      return true
     }
 
     async function deleteFile() {
@@ -183,94 +175,25 @@ export const WorkspaceFilesDialog = defineComponent({
     }
 
     function fileRow({ item }: { item: TreeRow }) {
-      const { value: node, level } = item
-      const directory = node.kind === 'directory'
-      const expanded = tree.saved.expandedPaths.includes(node.path)
-      const loading = directory && tree.loading.has(node.path)
-      const readError = directory && expanded && tree.readErrors.has(node.path)
-      const trigger = ref<HTMLButtonElement | null>(null)
+      const { path, kind } = item.value
+      const directory = kind === 'directory'
       return (
-        <TreeItem
-          key={node.path}
-          asChild
-          value={node}
-          level={level}
-          aria-setsize={item.bind['aria-setsize']}
-          aria-posinset={item.bind['aria-posinset']}
-          aria-label={node.name}
-          aria-busy={loading || undefined}
-          class="workspace-file-row flex w-full h-[30px] items-center gap-[0.4rem] pe-[0.45rem] cursor-pointer text-ui select-none"
-          style={{ paddingInlineStart: `calc(0.55rem + min(${level - 1}, 18) * 0.75rem)` }}
-          onSelect={(event) => {
-            const original = event.detail.originalEvent
-            if (original instanceof KeyboardEvent && original.key === 'Enter' && !directory) {
-              void openFile(node.path)
-            }
-          }}
-        >
-          <div onDblclick={() => { if (!directory) void openFile(node.path) }}>
-            <span class="workspace-file-chevron grid w-3.5 place-items-center" aria-hidden="true">
-              {loading ? <LoaderCircle class="file-spin" size={12} /> : directory ? <ChevronRight size={13} /> : null}
-            </span>
-            {directory ? <Folder size={15} aria-hidden="true" /> : node.kind === 'link'
-              ? <Link size={14} aria-hidden="true" /> : <File size={14} aria-hidden="true" />}
-            <span class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre" title={node.name}>{node.name}</span>
-            {readError && <span class="text-warning-text font-bold" role="status" title={displayError(tree.readErrors.get(node.path)!)}>!</span>}
-            {!directory && (
-              <div class="workspace-file-actions" onClick={(event) => event.stopPropagation()}
-                onDblclick={(event) => event.stopPropagation()} onKeydown={(event) => event.stopPropagation()}>
-                <SidebarActionMenu label={t('workspaceFileActions', { name: node.name })} triggerRef={trigger}
-                  onCloseAutoFocus={(event) => {
-                    if (menuHandoffPath !== node.path) return
-                    menuHandoffPath = undefined
-                    event.preventDefault()
-                  }}>
-                  <SidebarActionItem icon={<File />} label={t('workspaceFileOpen')} onSelect={() => {
-                    menuHandoffPath = node.path
-                    void openFile(node.path)
-                  }} />
-                  <SidebarActionItem icon={<Download />} label={t('workspaceFileDownload')} onSelect={() => download(node.path)} />
-                  <SidebarActionItem
-                    icon={<Trash2 />}
-                    label={t('workspaceFileDelete')}
-                    destructive
-                    onSelect={() => confirmDelete(node, trigger.value)}
-                  />
-                </SidebarActionMenu>
-              </div>
-            )}
-          </div>
-        </TreeItem>
+        <WorkspaceFileTreeRow
+          key={path}
+          item={item}
+          loading={directory && tree.loading.has(path)}
+          readError={directory && tree.saved.expandedPaths.includes(path) ? tree.readErrors.get(path) : undefined}
+          onOpen={openFile}
+          onDownload={download}
+          onDelete={confirmDelete}
+        />
       )
     }
 
-    function renderPreviewContent(path: string) {
-      const error = previewError.value
-      if (error) return <p class={emptyFilesClass} role="alert">{displayError(error)}</p>
-
-      const content = preview.value
-      if (!content) {
-        return <p class={emptyFilesClass} role="status"><LoaderCircle size={18} class="file-spin" />{t('workspaceFilesLoading')}</p>
-      }
-      if ('imageUrl' in content) {
-        return (
-          <div class="flex-1 min-h-0 p-3">
-            <img class="block size-full object-scale-down" key={content.imageUrl} src={content.imageUrl} alt={path.split('/').at(-1) ?? path} onError={() => {
-              if (preview.value !== content) return
-              releasePreviewContent()
-              previewError.value = new AppError('workspaceFileImageDecodeFailed')
-            }} />
-          </div>
-        )
-      }
-      return <>
-        {content.truncated && <p class={fileStatusClass} role="status">{t('workspaceFilePreviewTruncated')}</p>}
-        {content.text ? (
-          <ScrollArea class="workspace-file-scroll flex-1" orientation="both">
-            <pre class="p-3 font-code text-inbox-sm [tab-size:4]">{content.text}</pre>
-          </ScrollArea>
-        ) : <p class={emptyFilesClass}>{t('workspaceFileEmpty')}</p>}
-      </>
+    function handleImageError(content: FilePreview) {
+      if (preview.value !== content) return
+      releasePreviewContent()
+      previewError.value = new AppError('workspaceFileImageDecodeFailed')
     }
 
     return () => {
@@ -300,13 +223,13 @@ export const WorkspaceFilesDialog = defineComponent({
                   </button>
                 </DialogClose>
               </header>
-              {deleteError.value && <p class={fileStatusClass} role="alert">{displayError(deleteError.value)}</p>}
+              {deleteError.value && <p class="workspace-files-status" role="alert">{displayError(deleteError.value)}</p>}
               <div class={[
                 'grid min-h-0 flex-1',
                 previewPath ? 'grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] compact:grid-cols-1 compact:grid-rows-[minmax(5rem,32%)_minmax(0,1fr)]' : 'grid-cols-1',
               ]}>
                 <section class="workspace-files-browser flex min-h-0 min-w-0 flex-col bg-raised" aria-label={t('workspaceFileTree')} aria-busy={busy || undefined}>
-                  {tree.status.value.stale && <p class={fileStatusClass} role="status">{t('workspaceFilesStale')}</p>}
+                  {tree.status.value.stale && <p class="workspace-files-status" role="status">{t('workspaceFilesStale')}</p>}
                   {listing?.nodes.length ? (
                     <ScrollArea class="workspace-file-scroll flex-1" renderViewport={({ viewport: registerViewport, content }) => (
                       <TreeRoot
@@ -330,23 +253,22 @@ export const WorkspaceFilesDialog = defineComponent({
                         </div>
                       </TreeRoot>
                     )} />
-                  ) : <div class={emptyFilesClass} role={failure && !listing ? 'alert' : 'status'}>
+                  ) : <div class="workspace-files-empty" role={failure && !listing ? 'alert' : 'status'}>
                     {busy && !listing ? <LoaderCircle size={18} class="file-spin" /> : <FolderTree size={18} />}
                     <span>{failure && !listing ? displayError(failure) : t(listing ? 'workspaceFilesEmpty' : 'workspaceFilesLoading')}</span>
                   </div>}
-                  {tree.status.value.truncated && <p class={fileStatusClass} role="status">{t('workspaceFilesTruncated')}</p>}
+                  {tree.status.value.truncated && <p class="workspace-files-status" role="status">{t('workspaceFilesTruncated')}</p>}
                 </section>
                 {previewPath && (
-                  <section class="flex min-h-0 min-w-0 flex-col border-s border-s-line bg-canvas compact:border-s-0 compact:border-bs compact:border-bs-edge" aria-label={t('workspaceFilePreview')}>
-                    <header class="flex min-h-[2.35rem] flex-none items-center gap-1 border-be border-be-line bg-navigation py-[0.15rem] pr-[0.45rem] pl-3">
-                      <h3 class="min-w-0 flex-1 overflow-hidden font-code text-inbox-sm text-ellipsis whitespace-pre" ref={previewHeading} tabindex={-1} title={previewPath}>{previewPath}</h3>
-                      <button class="icon-button" type="button" title={t('workspaceFileDownload')}
-                        aria-label={t('workspaceFileDownload')} onClick={() => download(previewPath)}><Download size={15} /></button>
-                      <button class="icon-button" type="button" title={t('workspaceFilePreviewClose')}
-                        aria-label={t('workspaceFilePreviewClose')} onClick={closePreview}><X size={16} /></button>
-                    </header>
-                    {renderPreviewContent(previewPath)}
-                  </section>
+                  <WorkspaceFilePreview
+                    path={previewPath}
+                    content={preview.value}
+                    error={previewError.value}
+                    headingRef={previewHeading}
+                    onDownload={() => download(previewPath)}
+                    onClose={closePreview}
+                    onImageError={handleImageError}
+                  />
                 )}
               </div>
               <AlertDialogRoot open={deleteOpen.value} onUpdate:open={(open) => {

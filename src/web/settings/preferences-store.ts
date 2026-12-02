@@ -21,6 +21,7 @@ interface BrowserPreferences {
   language: Locale | 'auto'
   sidebarCollapsed: boolean
   sidebarWidth: number | null
+  showActiveWorkspaceOnly: boolean
 }
 
 function readPreferences(): BrowserPreferences {
@@ -32,6 +33,7 @@ function readPreferences(): BrowserPreferences {
     language: isLocale(saved?.language) ? saved.language : 'auto',
     sidebarCollapsed: saved?.sidebarCollapsed === true,
     sidebarWidth: typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : null,
+    showActiveWorkspaceOnly: saved?.showActiveWorkspaceOnly === true,
   }
 }
 
@@ -48,6 +50,7 @@ export const usePreferences = defineStore('preferences', () => {
   const resolvedTheme = ref<'light' | 'dark'>('light')
   const sidebarCollapsed = ref(saved.sidebarCollapsed)
   const sidebarWidth = ref(saved.sidebarWidth)
+  const showActiveWorkspaceOnly = ref(saved.showActiveWorkspaceOnly)
 
   function applyLanguage() {
     const preferred = navigator.languages.length ? navigator.languages : [navigator.language]
@@ -97,6 +100,7 @@ export const usePreferences = defineStore('preferences', () => {
   })
   watch(sidebarCollapsed, (value) => savePreferences({ sidebarCollapsed: value }))
   watch(sidebarWidth, (value) => savePreferences({ sidebarWidth: value }))
+  watch(showActiveWorkspaceOnly, (value) => savePreferences({ showActiveWorkspaceOnly: value }))
 
-  return { mode, palette, language, resolvedTheme, sidebarCollapsed, sidebarWidth, setMode, setPalette, setLanguage }
+  return { mode, palette, language, resolvedTheme, sidebarCollapsed, sidebarWidth, showActiveWorkspaceOnly, setMode, setPalette, setLanguage }
 })

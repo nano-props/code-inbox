@@ -1,9 +1,9 @@
-import { displayError, t } from '#/web/i18n/index.ts'
+import { t } from '#/web/i18n/index.ts'
 import { computed, defineComponent, nextTick, onUpdated, ref, shallowRef, watch } from 'vue'
-import { ArrowUp, CircleAlert, Paperclip, Square, X } from '@lucide/vue'
+import { ArrowUp, Paperclip, Square } from '@lucide/vue'
 import { attachmentName } from '#/shared/attachments.ts'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
-import { ApprovalCard } from '#/web/inbox/chat/ApprovalCard.tsx'
+import { ComposerNotices } from '#/web/inbox/chat/ComposerNotices.tsx'
 import { ApprovalModePicker } from '#/web/inbox/chat/ApprovalModePicker.tsx'
 import { AttachmentChips } from '#/web/inbox/chat/AttachmentChips.tsx'
 import { ModelPicker } from '#/web/inbox/chat/ModelPicker.tsx'
@@ -63,22 +63,7 @@ export const ChatComposer = defineComponent({
 
     return () => (
       <div class="mx-auto w-[min(calc(100%-2*var(--transcript-inset)),53rem)] pt-2 pb-[max(0.9rem,env(safe-area-inset-bottom))]">
-        {!!(inbox.live.approvals.length || inbox.error) && (
-          <ScrollArea class="max-h-[min(22rem,40dvh)]">
-            {inbox.live.approvals.map((approval) => (
-              <ApprovalCard key={`${inbox.navigation}:${approval.id}`} approval={approval} />
-            ))}
-            {inbox.error && (
-              <div class="mb-2 flex items-center gap-[0.4rem] rounded-panel border border-danger-border bg-danger-surface px-[0.65rem] py-[0.55rem] text-ui text-danger-text" role="alert">
-                <CircleAlert class="flex-none" size={16} />
-                <span class="flex-1 wrap-anywhere">{displayError(inbox.error)}</span>
-                <button class="icon-button size-[1.55rem]" aria-label={t('dismissError')} onClick={() => (inbox.error = null)}>
-                  <X size={15} />
-                </button>
-              </div>
-            )}
-          </ScrollArea>
-        )}
+        <ComposerNotices />
         {showForm.value && <form
           class={[
             'composer relative flex flex-col gap-[0.35rem] rounded-panel bg-overlay p-[0.42rem] shadow-inbox-md',

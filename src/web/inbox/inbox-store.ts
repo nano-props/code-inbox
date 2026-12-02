@@ -12,19 +12,15 @@ import { api } from '#/web/api-client.ts'
 import { asError, t } from '#/web/i18n/index.ts'
 import { threadListForRoute, inboxLocation, showsChat } from '#/web/inbox/inbox-routes.ts'
 import type { ThreadList, InboxView } from '#/web/inbox/inbox-routes.ts'
-import { approvalModeWorkspaceId, readStorage, storageKeys, writeStorage } from '#/web/browser-storage.ts'
+import { readStorage, storageKeys, writeStorage } from '#/web/browser-storage.ts'
 import { forgetStoredThread, storedThreadView, storeThreadList, storeSelectedThread } from '#/web/inbox/thread-navigation-storage.ts'
 import { mergeLatest } from '#/web/inbox/history-window.ts'
 import type { HistoryWindow } from '#/web/inbox/history-window.ts'
+import { useWorkspacePreferences } from '#/web/inbox/workspaces/workspace-preferences-store.ts'
 
 export const threadTitleFor = (thread: Thread) => thread.name || thread.preview || t('untitledThread')
 const draftKey = (workspaceId: string, backend: BackendId, threadId: string | null) =>
   workspaceId + '/' + backend + '/' + (threadId ?? '')
-
-function storedBackend(workspaceId: string): BackendId | undefined {
-  const backend = readStorage(storageKeys.workspaceAgent(workspaceId))
-  return isBackendId(backend) ? backend : undefined
-}
 
 interface Draft {
   text: string
@@ -83,7 +79,7 @@ export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
   const activeWorkspaceId = ref('')
   const activeBackend = ref<BackendId>('codex')
-  const workspaceAgentPreferences = shallowReactive(new Map<string, { backend: BackendId; saved: boolean }>())
+  const workspacePreferences = useWorkspacePreferences()
   const backendAvailability = shallowRef<BackendAvailability>()
   const hasActiveBackend = computed(() => Boolean(backendAvailability.value?.[activeBackend.value]))
   const threadScope = computed<ThreadScope>(() => ({ workspaceId: activeWorkspaceId.value, backend: activeBackend.value }))
@@ -91,13 +87,13 @@ export const useInbox = defineStore('inbox', () => {
   const canArchive = computed(() => hasActiveBackend.value && activeBackend.value === 'codex')
   const canDelete = ref(false)
   const canList = ref(true)
-  const workspaceApprovalModes = shallowReactive(new Map<string, { mode: ApprovalMode; saved: string | null }>())
-  const approvalMode = computed(() => workspaceApprovalModes.get(activeWorkspaceId.value)?.mode ?? 'on-request')
+  const approvalMode = computed(() => workspacePreferences.approvalMode(activeWorkspaceId.value))
   let currentCatalog: WorkspaceCatalog | undefined
   let catalogRead: AbortController | undefined
   const catalogPhase = ref<LoadPhase>('idle')
   const catalogError = shallowRef<Error | null>(null)
-  const workspace = computed(() => workspaces.value.find((entry) => entry.id === activeWorkspaceId.value)?.path || '')
+  const activeWorkspace = computed(() => workspaces.value.find(({ id }) => id === activeWorkspaceId.value))
+  const workspace = computed(() => activeWorkspace.value?.path || '')
   let router: Router | undefined
   let stopRoute: (() => void) | undefined
   const threads = ref<Thread[]>([])
@@ -389,12 +385,7 @@ export const useInbox = defineStore('inbox', () => {
     if (activeWorkspaceId.value) return goTo(activeWorkspaceId.value, archived ? 'archived' : 'active')
   }
 
-  function preferredBackend(workspaceId: string) {
-    const local = workspaceAgentPreferences.get(workspaceId)
-    return local && !local.saved ? local.backend : storedBackend(workspaceId)
-  }
-
-  function availableBackend(workspaceId: string, preferred = preferredBackend(workspaceId)) {
+  function availableBackend(workspaceId: string, preferred = workspacePreferences.preferredBackend(workspaceId)) {
     return preferred && backendAvailability.value?.[preferred] ? preferred : backendIds.find((id) => backendAvailability.value?.[id])
   }
 
@@ -460,38 +451,16 @@ export const useInbox = defineStore('inbox', () => {
     void refreshThreadList()
   }
 
-  function applyStoredApprovalMode(id: string, saved: string | null) {
-    const current = workspaceApprovalModes.get(id)
-    if (current?.saved === saved) return current.mode
-    const storedMode = saved === 'never' || saved === 'full-access' ? saved : 'on-request'
-    // A persisted choice can be restored on load. An open tab must opt into an elevation itself.
-    const mode = current && storedMode === 'full-access' ? current.mode : storedMode
-    workspaceApprovalModes.set(id, { mode, saved })
-    if (mode !== storedMode && id === activeWorkspaceId.value && activeBackend.value === 'codex') error.value = new AppError('approvalModeChanged')
-    return mode
-  }
-
-  function syncApprovalMode(id: string) {
-    return applyStoredApprovalMode(id, readStorage(storageKeys.approvalMode(id), workspaceApprovalModes.get(id)?.saved))
+  function reportBlockedApprovalMode(id: string) {
+    if (id === activeWorkspaceId.value && activeBackend.value === 'codex') error.value = new AppError('approvalModeChanged')
   }
 
   function syncApprovalStorage(event: StorageEvent) {
-    if (event.storageArea !== localStorage) return
-    if (event.key === null) {
-      for (const id of workspaceApprovalModes.keys()) applyStoredApprovalMode(id, null)
-      return
-    }
-    const id = approvalModeWorkspaceId(event.key)
-    if (id && workspaceApprovalModes.has(id)) applyStoredApprovalMode(id, event.newValue)
-  }
-
-  function rememberWorkspaceAgent(workspaceId: string, backend: BackendId) {
-    const saved = writeStorage(storageKeys.workspaceAgent(workspaceId), backend)
-    workspaceAgentPreferences.set(workspaceId, { backend, saved })
+    workspacePreferences.syncApprovalStorage(event, reportBlockedApprovalMode)
   }
 
   function activateScope(id: string, backend: BackendId, thread: string | null) {
-    if (id) syncApprovalMode(id)
+    if (id) workspacePreferences.syncApprovalMode(id, reportBlockedApprovalMode)
     activeWorkspaceId.value = id
     activeBackend.value = backend
     writeStorage(storageKeys.activeWorkspace, id || null)
@@ -521,7 +490,7 @@ export const useInbox = defineStore('inbox', () => {
 
   function setWorkspaceAgent(workspaceId: string, backend: BackendId) {
     if (!router || !backendAvailability.value?.[backend] || !workspaces.value.some(({ id }) => id === workspaceId)) return
-    rememberWorkspaceAgent(workspaceId, backend)
+    workspacePreferences.setPreferredBackend(workspaceId, backend)
     if (workspaceId !== activeWorkspaceId.value) return
     const route = router.currentRoute.value
     if (route.params.backend === backend) return router.push(route.fullPath)
@@ -548,27 +517,21 @@ export const useInbox = defineStore('inbox', () => {
     }
     for (const { id } of previousWorkspaces) {
       if (open.has(id)) continue
-      workspaceApprovalModes.delete(id)
-      writeStorage(storageKeys.approvalMode(id), null)
-      workspaceAgentPreferences.delete(id)
-      writeStorage(storageKeys.workspaceAgent(id), null)
+      workspacePreferences.forget(id)
       for (const backend of backendIds) {
         writeStorage(storageKeys.threadNavigation(id, backend), null)
       }
       writeStorage(storageKeys.workspaceFileTree(id), null)
     }
     for (const { id } of catalog.workspaces) {
-      if (!workspaceApprovalModes.has(id)) syncApprovalMode(id)
+      workspacePreferences.initializeApprovalMode(id)
     }
   }
 
   function setApprovalMode(mode: ApprovalMode) {
     const id = activeWorkspaceId.value
     if (!id || active.value || draftSending.value || loadingThreadHistory.value) return
-    const saved = mode === 'on-request' ? null : mode
-    const written = writeStorage(storageKeys.approvalMode(id), saved)
-    const lastSaved = written ? saved : workspaceApprovalModes.get(id)?.saved ?? null
-    workspaceApprovalModes.set(id, { mode, saved: lastSaved })
+    const written = workspacePreferences.setApprovalMode(id, mode)
     if (!written) error.value = new AppError('approvalModeNotSaved')
     else if (error.value instanceof AppError && ['approvalModeChanged', 'approvalModeNotSaved'].includes(error.value.code)) {
       error.value = null
@@ -647,7 +610,7 @@ export const useInbox = defineStore('inbox', () => {
     const previousReceipt = original.receipt
     const retry = previousReceipt?.text === text && previousReceipt.files === files
     const receipt = retry ? previousReceipt.id : newMessageReceipt()
-    const mode = backend === 'codex' ? syncApprovalMode(workspaceId) : 'on-request'
+    const mode = backend === 'codex' ? workspacePreferences.syncApprovalMode(workspaceId, reportBlockedApprovalMode) : 'on-request'
     const options: SendOptions = {
       ...original.generation,
       approvalPolicy: mode === 'full-access' ? 'never' : mode,
@@ -1040,8 +1003,7 @@ export const useInbox = defineStore('inbox', () => {
     backendAvailability.value = undefined
     canDelete.value = false
     canList.value = true
-    workspaceApprovalModes.clear()
-    workspaceAgentPreferences.clear()
+    workspacePreferences.reset()
     currentCatalog = undefined
     catalogPhase.value = 'idle'
     catalogError.value = null
@@ -1137,6 +1099,7 @@ export const useInbox = defineStore('inbox', () => {
 
   return {
     workspace,
+    activeWorkspace,
     workspaces,
     catalogPhase,
     catalogError,
@@ -1150,7 +1113,7 @@ export const useInbox = defineStore('inbox', () => {
     canDelete,
     canList,
     workspaceAgent,
-    workspaceAgentPreference: (id: string) => preferredBackend(id) ?? workspaceAgent(id),
+    workspaceAgentPreference: (id: string) => workspacePreferences.preferredBackend(id) ?? workspaceAgent(id),
     setWorkspaceAgent,
     approvalMode,
     setApprovalMode,
