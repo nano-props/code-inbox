@@ -20,7 +20,7 @@ function focusedThreadId() {
 }
 
 export const ThreadSidebar = defineComponent({
-  props: { compact: Boolean, starting: Boolean, showReconnect: Boolean },
+  props: { compact: Boolean, starting: Boolean, listOnly: Boolean },
   setup(props, { slots }) {
     const inbox = useInbox()
     const preferences = usePreferences()
@@ -177,7 +177,7 @@ export const ThreadSidebar = defineComponent({
               </div>
             ))}
             {!props.compact && inbox.threadsPhase === 'loading' && !inbox.threads.length && <LoadStatus />}
-            {inbox.activeWorkspaceId && !inbox.hasActiveBackend && (
+            {props.listOnly && inbox.activeWorkspaceId && !inbox.hasActiveBackend && (
               <p class="py-[0.55rem] px-[0.6rem] text-muted text-inbox-sm">{t('noAgentsInstalled')}</p>
             )}
             {inbox.threadsError && <LoadStatus error={inbox.threadsError} retry={inbox.retryThreadList} />}
@@ -198,7 +198,7 @@ export const ThreadSidebar = defineComponent({
           </nav>
         </ScrollArea>
         <div class="flex items-center gap-[0.45rem] min-h-(--toolbar-height) border-t border-t-line py-[0.2rem] pr-[0.55rem] pl-[0.65rem]">
-          <div class="flex flex-1 items-center gap-[0.35rem] min-w-0 text-muted text-inbox-sm" role="status">
+          <div class="flex flex-1 items-center gap-[0.35rem] min-w-0 text-muted text-inbox-sm" role={props.listOnly ? 'status' : undefined}>
             {inbox.activeWorkspaceId && inbox.hasActiveBackend && (
               <>
                 <span class={['ms-[0.1rem] me-[0.15rem] size-[0.45rem] flex-none rounded-[50%]', inbox.connection === 'online' ? 'bg-success-text' : 'bg-warning-text']} />
@@ -206,7 +206,7 @@ export const ThreadSidebar = defineComponent({
               </>
             )}
           </div>
-          {props.showReconnect && (inbox.connection === 'offline' || inbox.connection === 'reconnecting') && (
+          {props.listOnly && (inbox.connection === 'offline' || inbox.connection === 'reconnecting') && (
             <button
               class="quiet-button"
               type="button"

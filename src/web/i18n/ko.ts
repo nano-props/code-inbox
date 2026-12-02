@@ -116,6 +116,7 @@ export const ko = {
   renameThread: '스레드 이름 변경',
   chat: '채팅',
   loadingThread: '스레드 불러오는 중…',
+  threadLoadFailed: '스레드를 불러올 수 없습니다.',
   syncingThread: '스레드 동기화 중…',
   threadSyncFailed: '스레드를 동기화할 수 없습니다.',
   loading: '불러오는 중…',

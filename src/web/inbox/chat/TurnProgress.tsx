@@ -120,27 +120,28 @@ function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
   offline: boolean
 }) {
   const active = turn.status === 'inProgress'
+  const liveProgress = active && !offline
   const { items = [], plan } = turn.activity ?? {}
   const hasDetails = Boolean(items.length || plan?.steps.length || plan?.explanation)
-  const status = active ? t(awaitingApproval ? 'activityAwaitingApproval' : offline ? 'liveDisconnected' : 'working') : t('activityLog')
+  const status = liveProgress ? t(awaitingApproval ? 'activityAwaitingApproval' : 'working') : t('activityLog')
   const latest = items.at(-1)
   const activeStep = plan?.steps.find((step) => step.status === 'inProgress')
   const preview = latest?.kind === 'summary'
     ? previewText(latest.sections.findLast(Boolean) ?? '')
     : latest ? actionText(latest) : activeStep?.step
-  const StatusIcon = active
-    ? awaitingApproval || offline ? Circle : LoaderCircle
+  const StatusIcon = liveProgress
+    ? awaitingApproval ? Circle : LoaderCircle
     : ListChecks
-  const timer = active && elapsed >= 5 && (
+  const timer = liveProgress && elapsed >= 5 && (
     <time class="turn-progress-elapsed ms-auto flex-none tabular-nums" datetime={`PT${elapsed}S`}>
       {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
     </time>
   )
 
   if (!hasDetails) {
-    return active ? (
+    return liveProgress ? (
       <p class={[progressClass, 'flex items-center gap-2']}>
-        <StatusIcon size={15} aria-hidden="true" class={['flex-none', !awaitingApproval && !offline && 'activity-spinner']} />
+        <StatusIcon size={15} aria-hidden="true" class={['flex-none', !awaitingApproval && 'activity-spinner']} />
         <span role="status">{status}</span>
         {timer}
       </p>
@@ -150,7 +151,7 @@ function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
   return (
     <details class={[progressClass, 'turn-progress rounded-panel border border-edge/60 bg-muted-surface/20']}>
       <summary class="flex min-h-[2.1rem] list-none items-center gap-2 rounded-[inherit] px-[0.6rem] py-[0.35rem] [&:hover]:bg-hover">
-        <StatusIcon size={15} aria-hidden="true" class={['flex-none', active && !awaitingApproval && !offline && 'activity-spinner']} />
+        <StatusIcon size={15} aria-hidden="true" class={['flex-none', liveProgress && !awaitingApproval && 'activity-spinner']} />
         <span class="flex-none text-ink font-semibold" aria-live="polite">{status}</span>
         {active && preview && <span class="turn-progress-preview min-w-0 truncate">{preview}</span>}
         {timer}

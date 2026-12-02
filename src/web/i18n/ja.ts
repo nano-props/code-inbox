@@ -116,6 +116,7 @@ export const ja = {
   renameThread: 'スレッド名を変更',
   chat: 'チャット',
   loadingThread: 'スレッドを読み込み中…',
+  threadLoadFailed: 'スレッドを読み込めませんでした。',
   syncingThread: 'スレッドを同期中…',
   threadSyncFailed: 'スレッドを同期できませんでした。',
   loading: '読み込み中…',

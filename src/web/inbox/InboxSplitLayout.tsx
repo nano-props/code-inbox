@@ -139,7 +139,7 @@ export const InboxSplitLayout = defineComponent({
             onKeydown={resizeFromKeyboard}
           />
         )}
-        <section class="chat flex flex-col min-w-0 min-h-0 bg-canvas" aria-label={t('chat')} inert={props.compact && !props.showChat}>
+        <section class="chat relative flex flex-col min-w-0 min-h-0 bg-canvas" aria-label={t('chat')} inert={props.compact && !props.showChat}>
           {slots.chat()}
         </section>
       </main>

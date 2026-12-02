@@ -108,6 +108,7 @@ export const en = {
   renameThread: 'Rename thread',
   chat: 'Chat',
   loadingThread: 'Loading thread…',
+  threadLoadFailed: 'Could not load the thread.',
   syncingThread: 'Syncing thread…',
   threadSyncFailed: 'Could not sync the thread.',
   loading: 'Loading…',

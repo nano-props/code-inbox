@@ -113,7 +113,6 @@ button:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) {
 .thread.is-selected .thread-icon {
   color: var(--goblin-accent-text);
 }
-.transcript-content > .load-status,
 .sidebar > .load-status {
   margin: auto;
   padding: 0.75rem;
@@ -121,12 +120,13 @@ button:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) {
 .thread-list > .load-status {
   padding: 0.45rem 0.5rem;
 }
-.load-status.loading {
+.delayed-loading {
   visibility: hidden;
-  animation: reveal-loading 1ms 180ms forwards;
+  animation: reveal-loading 180ms ease-in 180ms forwards;
 }
 @keyframes reveal-loading {
-  to { visibility: visible; }
+  from { visibility: visible; opacity: 0; }
+  to { visibility: visible; opacity: 1; }
 }
 .activity-spinner {
   animation: spin 1.1s linear infinite;

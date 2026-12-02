@@ -1,12 +1,10 @@
 import { LoaderCircle } from '@lucide/vue'
 import { t } from '#/web/i18n/index.ts'
 import { defineComponent, watch } from 'vue'
-import type { PropType } from 'vue'
 import type { Message } from '#/shared/threads.ts'
 import inboxIcon from '#/web/inbox-icon.svg?no-inline'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
 import { AttachmentChips } from '#/web/inbox/chat/AttachmentChips.tsx'
-import { LoadStatus } from '#/web/components/LoadStatus.tsx'
 import { MessageBody, prepareReplies } from '#/web/inbox/chat/MessageBody.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { useTranscriptScroll } from '#/web/inbox/chat/useTranscriptScroll.ts'
@@ -43,12 +41,7 @@ const stopReasonLabels = {
 } as const
 
 export const ChatTranscript = defineComponent({
-  props: {
-    starting: Boolean,
-    startupError: { type: Error as PropType<Error | null>, default: null },
-    retryStartup: Function as PropType<() => unknown>,
-    openingThread: Boolean,
-  },
+  props: { hideEmptyState: Boolean },
   setup(props) {
     const inbox = useInbox()
     const { transcript, content, messageList, earlierButton, onScroll } = useTranscriptScroll(inbox)
@@ -68,9 +61,6 @@ export const ChatTranscript = defineComponent({
       const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
         turn.activity || turn.error || turn.stopReason || turn.messages.some(hasMessage),
       )
-      const { awaitingThreadSync } = inbox
-      const initialLoad = props.starting || (!awaitingThreadSync && !hasContent && inbox.loadingThreadHistory)
-      const loadError = props.startupError ?? (awaitingThreadSync ? null : inbox.threadHistoryError)
       return (
         <ScrollArea class="flex-1" renderViewport={({ viewport, content: registerContent }) => (
           <div class="scroll-area-viewport overflow-x-hidden overflow-y-auto" ref={(value) => {
@@ -81,13 +71,6 @@ export const ChatTranscript = defineComponent({
               content.value = value instanceof HTMLDivElement ? value : undefined
               registerContent(value)
             }}>
-              {(initialLoad || loadError) && (
-                <LoadStatus
-                  label={props.openingThread ? 'loadingThread' : 'loading'}
-                  error={loadError}
-                  retry={props.starting ? props.retryStartup : inbox.refreshThreadHistory}
-                />
-              )}
               {inbox.turnCursor && (
                 <button
                   ref={earlierButton}
@@ -101,7 +84,7 @@ export const ChatTranscript = defineComponent({
                   {t('loadEarlier')}
                 </button>
               )}
-              {!initialLoad && !awaitingThreadSync && !loadError && !hasContent && (
+              {!props.hideEmptyState && !hasContent && (
                 <div class="grid justify-items-center gap-[0.45rem] m-auto pt-4 px-0 pb-8 text-center">
                   <img class="w-[2.9rem] h-[2.9rem] mb-[0.35rem]" src={inboxIcon} alt="" />
                   {inbox.showArchived ? <h2 class="text-inbox-base font-semibold">{t('archivedThreads')}</h2> : (

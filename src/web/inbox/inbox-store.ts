@@ -134,8 +134,8 @@ export const useInbox = defineStore('inbox', () => {
   })
   const navigation = ref(0)
   const connection = ref<'connecting' | 'reconnecting' | 'online' | 'offline'>('connecting')
-  const awaitingLiveSync = ref(false)
-  const awaitingThreadSync = computed(() => connection.value === 'online' && awaitingLiveSync.value)
+  const awaitingLiveSync = ref<'initial' | 'recovery'>()
+  const threadSync = computed(() => connection.value === 'online' ? awaitingLiveSync.value : undefined)
   const error = ref<Error | null>(null)
   const threadHistoryPhase = ref<LoadPhase>('idle')
   const threadHistoryError = shallowRef<Error | null>(null)
@@ -230,7 +230,7 @@ export const useInbox = defineStore('inbox', () => {
         approvalDecisions.delete(key)
       }
     }
-    if (fromSync) awaitingLiveSync.value = false
+    if (fromSync) awaitingLiveSync.value = undefined
   }
 
   function alreadyReplaced(state: LiveThread) {
@@ -330,7 +330,7 @@ export const useInbox = defineStore('inbox', () => {
     selectedThread.value = seed?.thread ?? threads.value.find((thread) => thread.id === id)
     if (selectedThread.value) storeSelectedThread(activeWorkspaceId.value, activeBackend.value, listView.value, selectedThread.value.id)
     live.value = seedLive ?? emptyLive
-    awaitingLiveSync.value = false
+    awaitingLiveSync.value = undefined
     evictedLive = undefined
     history.value = { turns: [], nextCursor: null }
     error.value = null
@@ -818,7 +818,7 @@ export const useInbox = defineStore('inbox', () => {
       openedAt = Date.now()
       cancelEventCatalogRead()
       ++streamGeneration
-      awaitingLiveSync.value = Boolean(selectedThreadId.value)
+      awaitingLiveSync.value = selectedThreadId.value ? (phase === 'reconnecting' ? 'recovery' : 'initial') : undefined
       evictedLive = undefined
       resetThreadMutations()
       connection.value = 'online'
@@ -1019,7 +1019,7 @@ export const useInbox = defineStore('inbox', () => {
     selectedThread.value = undefined
     history.value = { turns: [], nextCursor: null }
     live.value = emptyLive
-    awaitingLiveSync.value = false
+    awaitingLiveSync.value = undefined
     evictedLive = undefined
     loadedLists.clear()
     drafts.clear()
@@ -1149,7 +1149,7 @@ export const useInbox = defineStore('inbox', () => {
     navigation,
     connection,
     reconnectEvents,
-    awaitingThreadSync,
+    threadSync,
     error,
     loadingThreadHistory,
     loadingEarlierTurns,
