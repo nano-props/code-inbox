@@ -362,8 +362,8 @@ export const WorkspaceFilesDialog = defineComponent({
                     </ScrollArea>
                     <footer class="workspace-form-actions flex-none border-t border-t-line px-[0.85rem] py-[0.55rem]">
                       <AlertDialogCancel asChild><button class="quiet-button" type="button" disabled={deleting.value}>{t('cancel')}</button></AlertDialogCancel>
-                      <button class="small-primary destructive-button" type="button" aria-disabled={deleting.value || undefined}
-                        onClick={() => void deleteFile()}>{t(deleting.value ? 'workspaceFileDeleting' : 'workspaceFileDelete')}</button>
+                      <button class="small-primary destructive-button" type="button" aria-disabled={deleting.value || undefined} aria-busy={deleting.value || undefined}
+                        onClick={() => void deleteFile()}>{t(deleting.value ? 'deleting' : 'workspaceFileDelete')}</button>
                     </footer>
                   </AlertDialogContent>
                 </AlertDialogPortal>

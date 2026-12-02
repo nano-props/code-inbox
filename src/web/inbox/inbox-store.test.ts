@@ -2,7 +2,7 @@ import { afterEach, expect, jest, test } from 'bun:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import type { LiveThread, ThreadEvent, ThreadHistory, Turn } from '#/shared/threads.ts'
+import type { Approval, LiveThread, ThreadEvent, ThreadHistory, Turn } from '#/shared/threads.ts'
 import { AppError } from '#/shared/errors.ts'
 import { api } from '#/web/api-client.ts'
 import { inboxRouteRecords, showsChat } from '#/web/inbox/inbox-routes.ts'
@@ -78,6 +78,63 @@ async function openConnectedInbox(...args: Parameters<typeof openInbox>) {
 afterEach(() => {
   inbox?.stop()
   Object.assign(api, originalApi)
+})
+
+const commandApproval: Approval = {
+  id: 'command-approval',
+  kind: 'runCommand',
+  options: [{ id: 'accept', kind: 'allow_once' }, { id: 'decline', kind: 'reject_once' }],
+}
+const waitingApproval: LiveThread = { revision: 1, turn: turn(1, 'inProgress'), approvals: [commandApproval] }
+
+test('an approval stays locked across navigation and until live state catches up', async () => {
+  const reply = Promise.withResolvers<{ ok: true }>()
+  const decideApproval = jest.fn(() => reply.promise)
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null, waitingApproval), undefined, { decideApproval })
+  const submitting = store.decideApproval(commandApproval.id, 'accept')
+
+  await store.openDraft()
+  await store.openThread(thread.id)
+  expect(store.approvalDecision(commandApproval.id)).toMatchObject({ phase: 'submitting', optionId: 'accept' })
+  await store.decideApproval(commandApproval.id, 'decline')
+  expect(decideApproval).toHaveBeenCalledTimes(1)
+
+  reply.resolve({ ok: true })
+  await submitting
+  expect(store.approvalDecision(commandApproval.id)?.phase).toBe('submitted')
+  stream.publish({ type: 'live', threadId: thread.id, live: { ...waitingApproval, revision: 2, approvals: [] } })
+  expect(store.approvalDecision(commandApproval.id)).toBeUndefined()
+  expect(store.live.approvals).toEqual([])
+})
+
+test('an unconfirmed approval stays locked until the page reloads or live state resolves it', async () => {
+  const decideApproval = jest.fn(async () => { throw new AppError('networkError') })
+  const read = async () => history(1, 0, null, waitingApproval)
+  const { store } = await openConnectedInbox(read, undefined, { decideApproval })
+  await store.decideApproval(commandApproval.id, 'accept')
+  await store.refreshThreadHistory()
+  await store.decideApproval(commandApproval.id, 'decline')
+  expect(decideApproval).toHaveBeenCalledTimes(1)
+  expect(store.approvalDecision(commandApproval.id)?.phase).toBe('unconfirmed')
+
+  store.stop()
+  const { store: reloaded } = await openConnectedInbox(read)
+  expect(reloaded.approvalDecision(commandApproval.id)).toBeUndefined()
+  expect(reloaded.live.approvals).toEqual([commandApproval])
+})
+
+test('a page reload can clear a submitted approval after a restart without an event stream', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null, waitingApproval), undefined, {
+    decideApproval: async () => ({ ok: true }),
+  })
+  stream.onerror()
+  await store.decideApproval(commandApproval.id, 'accept')
+  expect(store.approvalDecision(commandApproval.id)?.phase).toBe('submitted')
+
+  store.stop()
+  const { store: reloaded } = await openInbox(async () => history(1, 0, null))
+  expect(reloaded.live.approvals).toEqual([])
+  expect(reloaded.approvalDecision(commandApproval.id)).toBeUndefined()
 })
 
 function mockStorage(stored = new Map<string, string>(), writesBlocked = () => false) {

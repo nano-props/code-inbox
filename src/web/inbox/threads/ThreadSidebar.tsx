@@ -98,7 +98,7 @@ export const ThreadSidebar = defineComponent({
         <ScrollArea class="sidebar-scroll flex-1">
           <WorkspaceNavigation />
           <div class="pt-2 px-[0.45rem] pb-[0.05rem]">
-            <button class="new-button flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left transition-[background-color] duration-100 ease-[ease-out] min-h-9 py-[0.3rem] px-[0.55rem] text-ui font-semibold" disabled={!inbox.activeWorkspaceId || !inbox.hasActiveBackend} onClick={() => void inbox.openDraft()}>
+            <button class="new-button flex items-center gap-[0.55rem] w-full min-w-0 border border-transparent rounded-md text-left min-h-9 py-[0.3rem] px-[0.55rem] text-ui font-semibold" disabled={!inbox.activeWorkspaceId || !inbox.hasActiveBackend} onClick={() => void inbox.openDraft()}>
               <Plus class="text-accent-text" size={16} /> {t('newThread')}
             </button>
             <div class="navigator-heading">
@@ -188,7 +188,7 @@ export const ThreadSidebar = defineComponent({
               </p>
             )}
             {inbox.threadCursor && !inbox.threadsError && (
-              <button class="quiet-button m-[0.4rem]" disabled={inbox.loadingMoreThreads} onClick={() => void inbox.loadMoreThreads()}>
+              <button class="quiet-button m-[0.4rem]" disabled={inbox.loadingMoreThreads} aria-busy={inbox.loadingMoreThreads || undefined} onClick={() => void inbox.loadMoreThreads()}>
                 {t(inbox.loadingMoreThreads ? 'loading' : 'loadMore')} <ChevronDown size={15} />
               </button>
             )}

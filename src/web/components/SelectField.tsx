@@ -30,7 +30,7 @@ export const SelectField = defineComponent<SelectFieldProps>({
       <div class="settings-row">
         <span id={props.id}>{props.label}</span>
         <SelectRoot modelValue={props.value} onUpdate:modelValue={props.onChange}>
-          <SelectTrigger class="flex min-w-28 items-center justify-between gap-[0.65rem] rounded-md border border-input-edge bg-control px-2 py-[0.23rem] shadow-inbox-xs [&:hover]:bg-control-hover" aria-labelledby={props.id}>
+          <SelectTrigger class="select-trigger flex min-w-28 items-center justify-between gap-[0.65rem] rounded-md border border-input-edge bg-control px-2 py-[0.23rem] shadow-inbox-xs" aria-labelledby={props.id}>
             <SelectValue placeholder={props.placeholder} />
             <SelectIcon asChild>
               <ChevronDown class="text-muted" size={14} />

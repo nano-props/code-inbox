@@ -145,5 +145,5 @@ export const api = {
   changeThread: (scope: ThreadScope, id: string, action: ThreadAction) =>
     request<Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>(inBackend(threadPath(id) + '/' + action, scope), {}),
   decideApproval: (scope: ThreadScope, threadId: string, id: string, optionId: string) =>
-    request(inBackend(threadPath(threadId) + '/approval', scope), { id, optionId }),
+    request(inBackend(threadPath(threadId) + '/approval', scope), { id, optionId }, { signal: AbortSignal.timeout(5_000) }),
 }

@@ -42,6 +42,13 @@ interface Submission {
   pendingThreadId?: string
 }
 
+interface ApprovalDecision {
+  threadKey: string
+  approvalId: string
+  optionId: string
+  phase: 'submitting' | 'submitted' | 'unconfirmed'
+}
+
 interface LoadedThreadList {
   rows: Thread[]
   cursor: string | null
@@ -107,6 +114,7 @@ export const useInbox = defineStore('inbox', () => {
   const turns = computed(() => history.value.turns)
   const turnCursor = computed(() => history.value.nextCursor)
   const live = ref<LiveThread>(emptyLive)
+  const approvalDecisions = shallowReactive(new Map<string, ApprovalDecision>())
   const drafts = shallowReactive(new Map<string, Draft>())
   const currentDraftKey = computed(() => draftKey(activeWorkspaceId.value, activeBackend.value, selectedThreadId.value))
   const currentDraft = computed(() => drafts.get(currentDraftKey.value) ?? emptyDraft)
@@ -221,6 +229,11 @@ export const useInbox = defineStore('inbox', () => {
       history.value = { ...history.value, turns: byId([...turns.value, previous]) }
     }
     live.value = state
+    for (const [key, decision] of approvalDecisions) {
+      if (decision.threadKey === currentDraftKey.value && !state.approvals.some(({ id }) => id === decision.approvalId)) {
+        approvalDecisions.delete(key)
+      }
+    }
     if (fromSync) awaitingLiveSync.value = false
   }
 
@@ -1047,6 +1060,7 @@ export const useInbox = defineStore('inbox', () => {
     drafts.clear()
     acceptedMessages.clear()
     submissions.clear()
+    approvalDecisions.clear()
     threadHistoryPhase.value = 'idle'
     threadHistoryError.value = null
     loadingEarlierTurns.value = false
@@ -1094,9 +1108,31 @@ export const useInbox = defineStore('inbox', () => {
     if (id) return act(() => api.interruptThread(threadScope.value, id))
   }
 
-  function decideApproval(approvalId: string, optionId: string) {
-    const id = selectedThreadId.value
-    if (id) return act(() => api.decideApproval(threadScope.value, id, approvalId, optionId))
+  function approvalDecision(approvalId: string) {
+    return approvalDecisions.get(JSON.stringify([currentDraftKey.value, approvalId]))
+  }
+
+  async function decideApproval(approvalId: string, optionId: string) {
+    const threadId = selectedThreadId.value
+    const threadKey = currentDraftKey.value
+    const key = JSON.stringify([threadKey, approvalId])
+    if (!threadId || approvalDecisions.has(key) || !live.value.approvals.some(({ id }) => id === approvalId)) return
+
+    const decision: ApprovalDecision = { threadKey, approvalId, optionId, phase: 'submitting' }
+    approvalDecisions.set(key, decision)
+    let phase: ApprovalDecision['phase'] = 'submitted'
+    try {
+      await api.decideApproval(threadScope.value, threadId, approvalId, optionId)
+    } catch (cause) {
+      if (approvalDecisions.get(key) !== decision) return
+      if (cause instanceof AppError && ['invalidApproval', 'signInRequired'].includes(cause.code)) {
+        approvalDecisions.delete(key)
+        throw cause
+      }
+      if (!(cause instanceof AppError && cause.code === 'approvalResolved')) phase = 'unconfirmed'
+    }
+    if (approvalDecisions.get(key) !== decision) return
+    approvalDecisions.set(key, { ...decision, phase })
   }
 
   return {
@@ -1169,6 +1205,7 @@ export const useInbox = defineStore('inbox', () => {
     sendMessage,
     renameThread,
     interruptThread,
+    approvalDecision,
     decideApproval,
   }
 })

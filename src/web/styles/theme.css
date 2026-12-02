@@ -81,6 +81,7 @@ html[data-color-theme='macos'][data-theme='dark'] {
   --goblin-focus-ring: #0a84ff;
   --goblin-action-primary: #0a84ff;
   --goblin-action-primary-foreground: #001a33;
+  --goblin-action-primary-interaction-tint: white;
   --goblin-action-danger: #d70015;
   --goblin-accent-text: #409cff;
   --goblin-accent-rgb: 10 132 255;

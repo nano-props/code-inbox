@@ -66,7 +66,7 @@ export const ChatComposer = defineComponent({
         {!!(inbox.live.approvals.length || inbox.error) && (
           <ScrollArea class="max-h-[min(22rem,40dvh)]">
             {inbox.live.approvals.map((approval) => (
-              <ApprovalCard key={approval.id} approval={approval} onDecide={(optionId) => void inbox.decideApproval(approval.id, optionId)} />
+              <ApprovalCard key={`${inbox.navigation}:${approval.id}`} approval={approval} />
             ))}
             {inbox.error && (
               <div class="mb-2 flex items-center gap-[0.4rem] rounded-panel border border-danger-border bg-danger-surface px-[0.65rem] py-[0.55rem] text-ui text-danger-text" role="alert">

@@ -44,7 +44,7 @@ export const LoginScreen = defineComponent({
                   {displayError(session.error)}
                 </p>
               )}
-              <button class="small-primary mt-[0.35rem] min-h-9" type="submit" disabled={session.busy}>
+              <button class="small-primary mt-[0.35rem] min-h-9" type="submit" disabled={session.busy} aria-busy={session.busy || undefined}>
                 {session.busy ? t('signingIn') : t('signIn')}
               </button>
             </form>

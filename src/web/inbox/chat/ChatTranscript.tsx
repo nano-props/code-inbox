@@ -187,9 +187,10 @@ export const ChatTranscript = defineComponent({
               {inbox.turnCursor && (
                 <button
                   ref={earlierButton}
-                  class="quiet-button earlier self-center mb-4"
+                  class="quiet-button self-center mb-4"
                   type="button"
                   aria-disabled={inbox.loadingEarlierTurns || undefined}
+                  aria-busy={inbox.loadingEarlierTurns || undefined}
                   onClick={() => void inbox.loadEarlierTurns()}
                 >
                   {inbox.loadingEarlierTurns ? t('loading') : t('loadEarlier')}

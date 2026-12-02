@@ -89,9 +89,10 @@ export const ThreadActions = defineComponent({
                       type="button"
                       class="small-primary destructive-button"
                       aria-disabled={busy.value || undefined}
+                      aria-busy={busy.value || undefined}
                       onClick={() => void change('delete')}
                     >
-                      {t('deleteThread')}
+                      {t(busy.value ? 'deleting' : 'deleteThread')}
                     </button>
                   </div>
                 </div>

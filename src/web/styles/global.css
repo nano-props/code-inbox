@@ -55,8 +55,10 @@ body {
 :is(button, summary, [role='button'], [role='menuitem'], [role='option']):is(:disabled, [aria-disabled='true'], [data-disabled]) {
   cursor: default;
 }
-button:disabled,
-.earlier[aria-disabled='true'] {
+button[aria-busy='true'] {
+  cursor: progress;
+}
+button:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) {
   opacity: 0.5;
 }
 :where(button, summary, [role='button'], [role='menuitem'], [role='option']) svg {
@@ -135,8 +137,37 @@ button:disabled,
     transform: rotate(360deg);
   }
 }
-.composer-option-trigger:not(:disabled):is(:hover, [data-state='open']) {
-  background: var(--goblin-surface-hover);
+:where(.icon-button, .quiet-button, .new-button, .send-button, .small-primary, .composer-option-trigger, .select-trigger, .sidebar-action-trigger) {
+  --button-hover-background: var(--goblin-surface-hover);
+  --button-press-background: color-mix(in srgb, var(--button-hover-background), var(--goblin-text-primary) 16%);
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease);
+
+  &:not(:disabled, [aria-disabled='true'], [data-disabled]) {
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--button-hover-background);
+      }
+    }
+    &:active {
+      background-color: var(--button-press-background);
+      transition-duration: 0ms;
+    }
+  }
+}
+:where(.composer-option-trigger, .select-trigger, .sidebar-action-trigger)[data-state='open'] {
+  background-color: var(--button-hover-background);
+}
+@media (hover: hover) {
+  :where(.icon-button, .quiet-button, .new-button, .sidebar-action-trigger):not(:disabled, [aria-disabled='true'], [data-disabled]):hover {
+    color: var(--goblin-text-primary);
+  }
+}
+:where(.icon-button, .quiet-button, .new-button, .sidebar-action-trigger):not(:disabled, [aria-disabled='true'], [data-disabled]):active,
+.sidebar-action-trigger[data-state='open'] {
+  color: var(--goblin-text-primary);
+}
+.select-trigger {
+  --button-hover-background: var(--goblin-surface-control-hover);
 }
 .composer-option-trigger svg {
   flex: none;
@@ -155,15 +186,13 @@ button:disabled,
 .send-button,
 .small-primary {
   --button-background: var(--primary);
-  --button-hover-background: color-mix(in srgb, var(--button-background), black 8%);
-}
-.send-button:hover:enabled,
-.small-primary:hover:enabled {
-  background-color: var(--button-hover-background);
+  --button-hover-background: color-mix(in srgb, var(--button-background), var(--goblin-action-primary-interaction-tint, black) 8%);
+  --button-press-background: color-mix(in srgb, var(--button-background), var(--goblin-action-primary-interaction-tint, black) 24%);
 }
 .send-button.stop {
   --button-background: var(--goblin-surface-base);
   --button-hover-background: color-mix(in oklab, var(--button-background) 80%, transparent);
+  --button-press-background: color-mix(in srgb, var(--button-background), var(--goblin-text-primary) 16%);
   border: 1px solid transparent;
   color: var(--goblin-text-primary);
 }
@@ -233,12 +262,8 @@ button:disabled,
   grid-area: 1 / 1 / 2 / -1;
   padding-inline-end: calc(var(--sidebar-action-width) + var(--sidebar-action-inset) + 0.55rem);
 }
-.sidebar-action-trigger:is(:hover:enabled, [data-state='open']) {
-  background: var(--goblin-surface-hover);
-  color: var(--goblin-text-primary);
-}
-html[data-theme='dark'] .sidebar-action-trigger:is(:hover:enabled, [data-state='open']) {
-  background: color-mix(in srgb, var(--goblin-surface-hover) 50%, transparent);
+html[data-theme='dark'] .sidebar-action-trigger {
+  --button-hover-background: color-mix(in srgb, var(--goblin-surface-hover) 50%, transparent);
 }
 @media (width > 680px) and (hover: hover) and (pointer: fine) {
   .sidebar-row:not(:hover, :has(:focus-visible)) .sidebar-action-trigger:not([data-state='open']) {
@@ -263,11 +288,9 @@ html[data-theme='dark'] .sidebar-action-trigger:is(:hover:enabled, [data-state='
 .destructive-button {
   --button-background: var(--goblin-status-danger-surface);
   --button-hover-background: color-mix(in srgb, var(--button-background), var(--goblin-status-danger-text) 8%);
+  --button-press-background: color-mix(in srgb, var(--button-background), var(--goblin-status-danger-text) 16%);
   color: var(--goblin-status-danger-text);
   border: 1px solid var(--goblin-status-danger-border);
-}
-.destructive-button[aria-disabled='true'] {
-  opacity: 0.5;
 }
 .sidebar-action-item.danger[data-highlighted] {
   background: var(--goblin-status-danger-surface);
@@ -292,7 +315,8 @@ html[data-theme='dark'] .sidebar-action-trigger:is(:hover:enabled, [data-state='
     width: var(--touch-target-size);
     height: var(--touch-target-size);
   }
-  .composer .send-button {
+  .composer .send-button,
+  .approval-actions > button {
     min-width: var(--touch-target-size);
     min-height: var(--touch-target-size);
   }

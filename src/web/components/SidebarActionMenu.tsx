@@ -20,7 +20,7 @@ export const SidebarActionMenu: FunctionalComponent<SidebarActionMenuProps> = (p
   <div class="sidebar-action-slot [grid-area:1_/_2] relative flex items-center py-1 pe-[var(--sidebar-action-inset)] pointer-events-none">
     <DropdownMenuRoot modal={false}>
       <DropdownMenuTrigger asChild disabled={props.disabled}>
-        <button ref={props.triggerRef} class="sidebar-action-trigger grid place-items-center w-[var(--sidebar-action-width)] h-6 rounded-md bg-transparent pointer-events-auto [transition:background-color_100ms_ease-out,_color_100ms_ease-out,_opacity_100ms_ease-out]" type="button" title={props.label} aria-label={props.label}>
+        <button ref={props.triggerRef} class="sidebar-action-trigger grid place-items-center w-[var(--sidebar-action-width)] h-6 rounded-md bg-transparent pointer-events-auto" type="button" title={props.label} aria-label={props.label}>
           <MoreHorizontal size={16} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>

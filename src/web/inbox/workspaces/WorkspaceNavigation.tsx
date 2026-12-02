@@ -223,7 +223,7 @@ export const WorkspaceNavigation = defineComponent({
                           {t('cancel')}
                         </button>
                       </DialogClose>
-                      <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()}>
+                      <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()} aria-busy={saving.value || undefined}>
                         {saving.value ? t('addingWorkspace') : t('addWorkspace')}
                       </button>
                     </div>
