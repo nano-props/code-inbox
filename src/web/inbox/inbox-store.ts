@@ -133,15 +133,15 @@ export const useInbox = defineStore('inbox', () => {
     },
   })
   const navigation = ref(0)
-  const connection = ref<'connecting' | 'online' | 'offline'>('connecting')
+  const connection = ref<'connecting' | 'reconnecting' | 'online' | 'offline'>('connecting')
   const awaitingLiveSync = ref(false)
+  const awaitingThreadSync = computed(() => connection.value === 'online' && awaitingLiveSync.value)
   const error = ref<Error | null>(null)
   const threadHistoryPhase = ref<LoadPhase>('idle')
   const threadHistoryError = shallowRef<Error | null>(null)
   const loadingThreadHistory = computed(() => threadHistoryPhase.value === 'loading')
   const loadingEarlierTurns = ref(false)
-  let events: EventSource | undefined
-  let eventConnectTimer: ReturnType<typeof setTimeout> | undefined
+  let closeActiveEventStream: (() => void) | undefined
   let eventRetry: ReturnType<typeof setTimeout> | undefined
   let eventCatalogRead: AbortController | undefined
   let listJob: Promise<void> | undefined
@@ -468,7 +468,7 @@ export const useInbox = defineStore('inbox', () => {
     resetThreadMutations()
     disconnectEvents()
     connection.value = 'connecting'
-    if (id && hasActiveBackend.value) openEventStream(id, backend)
+    if (id && hasActiveBackend.value) openEventStream(threadScope.value, 'connecting')
     resetList()
     selectThread(thread)
   }
@@ -775,43 +775,46 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function disconnectEvents() {
-    clearTimeout(eventConnectTimer)
-    eventConnectTimer = undefined
     clearTimeout(eventRetry)
     eventRetry = undefined
     cancelEventCatalogRead()
-    const stream = events
-    events = undefined
-    stream?.close()
+    closeActiveEventStream?.()
   }
 
-  function openEventStream(workspaceId: string, backend: BackendId, canRetry = true) {
-    const stream = api.subscribeToThreadEvents({ workspaceId, backend })
-    events = stream
+  function reconnectEvents() {
+    if (connection.value !== 'offline' || !activeWorkspaceId.value || !hasActiveBackend.value) return
+    openEventStream(threadScope.value, 'reconnecting')
+  }
+
+  function openEventStream(scope: ThreadScope, phase: 'connecting' | 'reconnecting') {
+    clearTimeout(eventRetry)
+    eventRetry = undefined
+    connection.value = phase
+    const stream = api.subscribeToThreadEvents(scope)
+    const eventConnectTimer = setTimeout(fail, eventConnectTimeout)
     let openedAt: number | undefined
 
-    function fail() {
-      if (stream !== events) return
+    function close() {
+      closeActiveEventStream = undefined
       clearTimeout(eventConnectTimer)
-      eventConnectTimer = undefined
-      events = undefined
       stream.close()
-      connection.value = 'offline'
-      // A connection that stayed up earns another recovery attempt.
-      if (canRetry || (openedAt !== undefined && Date.now() - openedAt >= stableEventConnection)) {
-        eventRetry = setTimeout(() => {
-          eventRetry = undefined
-          openEventStream(workspaceId, backend, false)
-        }, eventRetryDelay)
-      }
-      checkEventWorkspace(workspaceId)
     }
 
-    eventConnectTimer = setTimeout(fail, eventConnectTimeout)
+    function fail() {
+      if (closeActiveEventStream !== close) return
+      close()
+      connection.value = 'offline'
+      // A connection that stayed up earns another recovery attempt.
+      if (phase === 'connecting' || (openedAt !== undefined && Date.now() - openedAt >= stableEventConnection)) {
+        eventRetry = setTimeout(() => openEventStream(scope, 'reconnecting'), eventRetryDelay)
+      }
+      checkEventWorkspace(scope.workspaceId)
+    }
+
+    closeActiveEventStream = close
     stream.onopen = () => {
-      if (stream !== events) return
+      if (closeActiveEventStream !== close) return
       clearTimeout(eventConnectTimer)
-      eventConnectTimer = undefined
       openedAt = Date.now()
       cancelEventCatalogRead()
       ++streamGeneration
@@ -826,7 +829,7 @@ export const useInbox = defineStore('inbox', () => {
     }
     stream.onerror = fail
     stream.onmessage = (event) => {
-      if (stream !== events) return
+      if (closeActiveEventStream !== close) return
       const update = JSON.parse(event.data) as ThreadEvent
       switch (update.type) {
         case 'live':
@@ -892,7 +895,7 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function canApplyMutationResponse(generation: number) {
-    return generation === streamGeneration && connection.value !== 'offline'
+    return generation === streamGeneration && connection.value === 'online'
   }
 
   async function changeThread(id: string, action: ThreadAction) {
@@ -1145,7 +1148,8 @@ export const useInbox = defineStore('inbox', () => {
     canSend,
     navigation,
     connection,
-    awaitingLiveSync,
+    reconnectEvents,
+    awaitingThreadSync,
     error,
     loadingThreadHistory,
     loadingEarlierTurns,

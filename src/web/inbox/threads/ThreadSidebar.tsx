@@ -20,7 +20,7 @@ function focusedThreadId() {
 }
 
 export const ThreadSidebar = defineComponent({
-  props: { compact: Boolean, starting: Boolean },
+  props: { compact: Boolean, starting: Boolean, showReconnect: Boolean },
   setup(props, { slots }) {
     const inbox = useInbox()
     const preferences = usePreferences()
@@ -202,10 +202,19 @@ export const ThreadSidebar = defineComponent({
             {inbox.activeWorkspaceId && inbox.hasActiveBackend && (
               <>
                 <span class={['ms-[0.1rem] me-[0.15rem] size-[0.45rem] flex-none rounded-[50%]', inbox.connection === 'online' ? 'bg-success-text' : 'bg-warning-text']} />
-                {{ online: t('connected'), offline: t('liveDisconnected'), connecting: t('connecting') }[inbox.connection]}
+                {{ online: t('connected'), offline: t('liveDisconnected'), connecting: t('connecting'), reconnecting: t('connecting') }[inbox.connection]}
               </>
             )}
           </div>
+          {props.showReconnect && (inbox.connection === 'offline' || inbox.connection === 'reconnecting') && (
+            <button
+              class="quiet-button"
+              type="button"
+              aria-disabled={inbox.connection === 'reconnecting' || undefined}
+              aria-busy={inbox.connection === 'reconnecting' || undefined}
+              onClick={inbox.reconnectEvents}
+            >{t('reconnect')}</button>
+          )}
           <SettingsDialog />
         </div>
       </>

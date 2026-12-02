@@ -68,8 +68,9 @@ export const ChatTranscript = defineComponent({
       const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
         turn.activity || turn.error || turn.stopReason || turn.messages.some(hasMessage),
       )
-      const initialLoad = props.starting || (!hasContent && inbox.loadingThreadHistory)
-      const loadError = props.startupError ?? inbox.threadHistoryError
+      const { awaitingThreadSync } = inbox
+      const initialLoad = props.starting || (!awaitingThreadSync && !hasContent && inbox.loadingThreadHistory)
+      const loadError = props.startupError ?? (awaitingThreadSync ? null : inbox.threadHistoryError)
       return (
         <ScrollArea class="flex-1" renderViewport={({ viewport, content: registerContent }) => (
           <div class="scroll-area-viewport overflow-x-hidden overflow-y-auto" ref={(value) => {
@@ -100,7 +101,7 @@ export const ChatTranscript = defineComponent({
                   {t('loadEarlier')}
                 </button>
               )}
-              {!initialLoad && !loadError && !hasContent && (
+              {!initialLoad && !awaitingThreadSync && !loadError && !hasContent && (
                 <div class="grid justify-items-center gap-[0.45rem] m-auto pt-4 px-0 pb-8 text-center">
                   <img class="w-[2.9rem] h-[2.9rem] mb-[0.35rem]" src={inboxIcon} alt="" />
                   {inbox.showArchived ? <h2 class="text-inbox-base font-semibold">{t('archivedThreads')}</h2> : (
@@ -127,7 +128,7 @@ export const ChatTranscript = defineComponent({
                       <TurnProgress
                         turn={turn}
                         awaitingApproval={isLive && inbox.live.approvals.length > 0}
-                        offline={inbox.connection === 'offline'}
+                        offline={inbox.connection !== 'online'}
                       />
                       {messages.slice(boundary).map((message) => renderMessage(message))}
                       {error && <p role={isLive ? 'alert' : undefined} class="text-danger-text wrap-anywhere">{error}</p>}

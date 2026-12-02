@@ -676,12 +676,14 @@ test('a failed thread sync keeps history readable and sending paused until retry
   stream.onopen()
   await Promise.resolve()
   expect(store.connection).toBe('online')
+  expect(store.awaitingThreadSync).toBe(true)
   expect(store.threadHistoryError?.message).toBe('sync unavailable')
   expect(store.turns.map(({ id }) => id)).toEqual(['1'])
   expect(store.canSend).toBe(false)
 
   api.getThreadHistory = async () => history(1, 1, null)
   await store.refreshThreadHistory()
+  expect(store.awaitingThreadSync).toBe(false)
   expect(store.threadHistoryError).toBeNull()
   expect(store.canSend).toBe(true)
 })
@@ -768,10 +770,13 @@ test('reconnecting refreshes the list while an older read is still pending', asy
   }
 })
 
-test('a stalled event connection has one recovery attempt and keeps the HTTP data', async () => {
+test('manual reconnect restores sending after the automatic retry is exhausted', async () => {
   jest.useFakeTimers()
   try {
     const { store, streams } = await openInbox(async () => history(1, 0, null))
+    const file = new File(['attached text'], 'notes.txt')
+    store.draft = 'Keep this draft'
+    store.attachFiles([file])
     jest.advanceTimersByTime(5_000)
     expect(streams).toHaveLength(1)
     expect(streams[0]!.readyState).toBe(streams[0]!.CLOSED)
@@ -780,11 +785,54 @@ test('a stalled event connection has one recovery attempt and keeps the HTTP dat
 
     jest.advanceTimersByTime(3_000)
     expect(streams).toHaveLength(2)
+    expect(store.connection).toBe('reconnecting')
     streams[1]!.onopen()
     streams[1]!.onerror()
     jest.advanceTimersByTime(60_000)
     expect(streams).toHaveLength(2)
     expect(store.connection).toBe('offline')
+
+    const latest = Promise.withResolvers<ThreadHistory>()
+    api.getThreadHistory = () => latest.promise
+    store.reconnectEvents()
+    expect(store.connection).toBe('reconnecting')
+    streams[2]!.onopen()
+    expect(store.canSend).toBe(false)
+    latest.resolve(history(1, 0, null))
+    await Promise.resolve()
+    expect(store.canSend).toBe(true)
+    expect(store.selectedThreadId).toBe(thread.id)
+    expect(store.draft).toBe('Keep this draft')
+    expect(store.draftFiles).toEqual([file])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('manual reconnect replaces the queued retry and allows only one attempt in flight', async () => {
+  jest.useFakeTimers()
+  try {
+    const { store, stream, streams } = await openConnectedInbox(async () => history(1, 0, null))
+    stream.onerror()
+    store.reconnectEvents()
+    store.reconnectEvents()
+    stream.onopen()
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(2)
+    expect(store.connection).toBe('reconnecting')
+
+    jest.advanceTimersByTime(2_000)
+    expect(store.connection).toBe('offline')
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(2)
+    store.reconnectEvents()
+    expect(streams).toHaveLength(3)
+    store.stop()
+    expect(streams[2]!.readyState).toBe(streams[2]!.CLOSED)
+    streams[2]!.onopen()
+    jest.advanceTimersByTime(8_000)
+    expect(streams).toHaveLength(3)
+    expect(store.connection).toBe('connecting')
   } finally {
     jest.useRealTimers()
   }
@@ -844,7 +892,7 @@ test('a rename updates the list and open thread without refetching or losing to 
 
 test('a late rename confirmation cannot replace a newer title or mask a fresh HTTP read', async () => {
   const response = Promise.withResolvers<Awaited<ReturnType<typeof api.renameThread>>>()
-  const { store, stream } = await openInbox(async () => history(1, 0, null), undefined, {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null), undefined, {
     renameThread: () => response.promise,
   })
   const pending = store.renameThread('First title')
