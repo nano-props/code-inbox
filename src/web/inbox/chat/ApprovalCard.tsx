@@ -97,10 +97,8 @@ export const ApprovalCard = defineComponent({
                   onClick={() => void decide(id)}
                 >
                   {pending && <LoaderCircle class="me-1.5 flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
-                  {pending ? t('submittingApproval') : <>
-                    {action}
-                    {label && label.toLowerCase() !== action.toLowerCase() && <span class="ms-1 text-inbox-xs opacity-80">({label})</span>}
-                  </>}
+                  {action}
+                  {label && label.toLowerCase() !== action.toLowerCase() && <span class="ms-1 text-inbox-xs opacity-80">({label})</span>}
                 </button>
               )
             })}

@@ -1,6 +1,6 @@
 import { asError, displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref, shallowRef, watch } from 'vue'
-import { ArrowDownToLine, ArrowUpToLine, Folder, FolderTree, Info, Plus, X } from '@lucide/vue'
+import { ArrowDownToLine, ArrowUpToLine, Folder, FolderTree, Info, LoaderCircle, Plus, X } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -224,7 +224,8 @@ export const WorkspaceNavigation = defineComponent({
                         </button>
                       </DialogClose>
                       <button type="submit" class="small-primary" disabled={saving.value || !path.value.trim()} aria-busy={saving.value || undefined}>
-                        {saving.value ? t('addingWorkspace') : t('addWorkspace')}
+                        {saving.value && <LoaderCircle class="me-1.5 flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
+                        {t('addWorkspace')}
                       </button>
                     </div>
                   </form>

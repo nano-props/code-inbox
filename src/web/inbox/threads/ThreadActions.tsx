@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Trash2 } from '@lucide/vue'
+import { Archive, ArchiveRestore, LoaderCircle, Trash2 } from '@lucide/vue'
 import {
   DialogClose,
   DialogContent,
@@ -92,7 +92,8 @@ export const ThreadActions = defineComponent({
                       aria-busy={busy.value || undefined}
                       onClick={() => void change('delete')}
                     >
-                      {t(busy.value ? 'deleting' : 'deleteThread')}
+                      {busy.value && <LoaderCircle class="me-1.5 flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
+                      {t('deleteThread')}
                     </button>
                   </div>
                 </div>

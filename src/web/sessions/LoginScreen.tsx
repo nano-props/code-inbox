@@ -1,6 +1,6 @@
 import { displayError, t } from '#/web/i18n/index.ts'
 import { defineComponent, ref } from 'vue'
-import { CircleAlert } from '@lucide/vue'
+import { CircleAlert, LoaderCircle } from '@lucide/vue'
 import inboxIcon from '#/web/inbox-icon.svg?no-inline'
 import { useSession } from '#/web/sessions/session-store.ts'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
@@ -45,7 +45,8 @@ export const LoginScreen = defineComponent({
                 </p>
               )}
               <button class="small-primary mt-[0.35rem] min-h-9" type="submit" disabled={session.busy} aria-busy={session.busy || undefined}>
-                {session.busy ? t('signingIn') : t('signIn')}
+                {session.busy && <LoaderCircle class="me-1.5 flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
+                {t('signIn')}
               </button>
             </form>
           </section>

@@ -1,7 +1,7 @@
 import { t } from '#/web/i18n/index.ts'
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, Transition, watch } from 'vue'
 import type { VNodeChild } from 'vue'
-import { Archive, ChevronDown, MessageCircle, Plus, Search } from '@lucide/vue'
+import { Archive, ChevronDown, LoaderCircle, MessageCircle, Plus, Search } from '@lucide/vue'
 import { threadTitleFor, useInbox } from '#/web/inbox/inbox-store.ts'
 import { usePreferences } from '#/web/settings/preferences-store.ts'
 import { SettingsDialog } from '#/web/settings/SettingsDialog.tsx'
@@ -189,7 +189,10 @@ export const ThreadSidebar = defineComponent({
             )}
             {inbox.threadCursor && !inbox.threadsError && (
               <button class="quiet-button m-[0.4rem]" disabled={inbox.loadingMoreThreads} aria-busy={inbox.loadingMoreThreads || undefined} onClick={() => void inbox.loadMoreThreads()}>
-                {t(inbox.loadingMoreThreads ? 'loading' : 'loadMore')} <ChevronDown size={15} />
+                {t('loadMore')}
+                {inbox.loadingMoreThreads
+                  ? <LoaderCircle class="flex-none motion-safe:animate-spin" size={15} aria-hidden="true" />
+                  : <ChevronDown size={15} aria-hidden="true" />}
               </button>
             )}
           </nav>

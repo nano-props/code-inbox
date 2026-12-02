@@ -193,7 +193,8 @@ export const ChatTranscript = defineComponent({
                   aria-busy={inbox.loadingEarlierTurns || undefined}
                   onClick={() => void inbox.loadEarlierTurns()}
                 >
-                  {inbox.loadingEarlierTurns ? t('loading') : t('loadEarlier')}
+                  {inbox.loadingEarlierTurns && <LoaderCircle class="flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
+                  {t('loadEarlier')}
                 </button>
               )}
               {!initialLoad && !loadError && !hasContent && (
