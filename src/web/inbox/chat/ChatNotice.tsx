@@ -13,7 +13,7 @@ export interface ChatNotice {
 }
 
 const centeredClass = 'max-h-full max-w-[min(100%,24rem)] flex-col gap-y-1 overflow-hidden text-center text-ui'
-const noticePanelClass = 'max-h-full max-w-full rounded-panel border border-line bg-raised px-4 py-2 text-ui leading-tight shadow-inbox-md'
+const noticePanelClass = 'min-h-11 max-h-full max-w-full rounded-panel border border-line bg-raised px-4 py-0.5 text-ui leading-tight shadow-inbox-md'
 const placementClass: Record<ChatNotice['placement'], string> = {
   initial: `${noticePanelClass} delayed-loading`,
   center: `${centeredClass} rounded-panel bg-canvas px-4 py-2`,
