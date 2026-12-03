@@ -16,8 +16,8 @@ import { threadHistoryPageSize, TurnStartRejected } from '#/server/threads/threa
 import { lazyAgentProcess } from '#/server/threads/agent-process.ts'
 import { readAgentAttachmentText } from '#/server/threads/message-attachments.ts'
 import type { MessageContent } from '#/server/threads/message-attachments.ts'
-import { acpDeadline, startAcpClient } from './acp-client.ts'
-import { createAcpTurn, replayAcpHistory, toolActivity } from './acp-turn.ts'
+import { acpDeadline, startAcpClient } from '#/server/threads/acp/acp-client.ts'
+import { createAcpTurn, replayAcpHistory, toolActivity } from '#/server/threads/acp/acp-turn.ts'
 
 type AcpBackendId = Exclude<BackendId, 'codex'>
 

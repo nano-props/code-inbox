@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createAcpBackend } from '#/server/threads/acp/acp-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
-import { replayAcpHistory } from './acp-turn.ts'
+import { replayAcpHistory } from '#/server/threads/acp/acp-turn.ts'
 
 let cleanup: (() => Promise<void>) | undefined
 afterEach(async () => { await cleanup?.() })

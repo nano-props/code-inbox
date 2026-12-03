@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "Node20",
+    "moduleResolution": "Node16",
+    "paths": {
+      "#/*": ["./src/*"]
+    },
+    "types": ["bun"],
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.server.tsbuildinfo"
+  },
+  "include": ["src/server", "src/shared", "scripts", "vite.config.ts"]
+}

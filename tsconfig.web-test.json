@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["bun", "vite/client"],
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.web-test.tsbuildinfo"
+  },
+  "include": ["src/web/**/*.test.ts", "src/web/**/*.test.tsx"],
+  "exclude": []
+}

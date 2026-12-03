@@ -1,20 +1,13 @@
 {
   "compilerOptions": {
-    "target": "ES2024",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
     "paths": {
       "#/*": ["./src/*"]
-    },
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": ["bun", "vite/client"],
-    "jsx": "preserve",
-    "jsxImportSource": "vue",
-    "strict": true,
-    "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true,
-    "skipLibCheck": true,
-    "noEmit": true
+    }
   },
-  "include": ["src", "scripts", "vite.config.ts"]
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.server.json" },
+    { "path": "./tsconfig.web.json" },
+    { "path": "./tsconfig.web-test.json" }
+  ]
 }

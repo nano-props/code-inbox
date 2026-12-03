@@ -16,7 +16,7 @@
     "build:web": "vite build",
     "build:server": "bun scripts/build-server.ts",
     "start": "bun src/server/cli.ts serve",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --build"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
