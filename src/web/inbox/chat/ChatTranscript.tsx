@@ -67,21 +67,21 @@ export const ChatTranscript = defineComponent({
             transcript.value = value instanceof HTMLDivElement ? value : null
             viewport(value)
           }} onScroll={onScroll} tabindex={0} role="region" aria-label={t('messages')}>
-            <div class="transcript-content flex flex-col min-h-full py-[1.2rem] px-[var(--transcript-inset)]" ref={(value) => {
+            <div class="transcript-content flex flex-col min-h-full py-(--transcript-block-inset) px-(--transcript-inset)" ref={(value) => {
               content.value = value instanceof HTMLDivElement ? value : undefined
               registerContent(value)
             }}>
               {inbox.turnCursor && (
                 <button
                   ref={earlierButton}
-                  class="quiet-button self-center mb-4"
+                  class="quiet-button mb-4 h-(--transcript-pagination-height) max-w-full self-center"
                   type="button"
                   aria-disabled={inbox.loadingEarlierTurns || undefined}
                   aria-busy={inbox.loadingEarlierTurns || undefined}
                   onClick={() => void inbox.loadEarlierTurns()}
                 >
                   {inbox.loadingEarlierTurns && <LoaderCircle class="flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
-                  {t('loadEarlier')}
+                  <span class="truncate">{t('loadEarlier')}</span>
                 </button>
               )}
               {!props.hideEmptyState && !hasContent && (

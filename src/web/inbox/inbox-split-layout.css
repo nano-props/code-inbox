@@ -48,6 +48,16 @@
   user-select: none;
 }
 
+.chat {
+  --transcript-block-inset: 1.2rem;
+  --transcript-pagination-height: 2rem;
+}
+
+.chat-transcript-ready {
+  /* Leave room for pagination and the floating actions when the composer grows. */
+  min-height: min(9rem, max(0px, calc(100% - var(--toolbar-height) - 3rem)));
+}
+
 @media (max-width: 680px) {
   .shell {
     --toolbar-height: 2.9rem;
