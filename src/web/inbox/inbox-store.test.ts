@@ -514,7 +514,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   const started = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
   const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
   const read = Promise.withResolvers<ThreadHistory>()
-  const { store } = await openConnectedInbox(() => read.promise, '/workspaces/work/agents/codex/draft')
+  const { store, stream } = await openConnectedInbox(() => read.promise, '/workspaces/work/agents/codex/draft')
   api.sendMessage = () => sent.promise
   store.draft = 'new thread'
   const sending = store.sendMessage()
@@ -527,6 +527,7 @@ test('a sent message stays visible when opening and revisiting its thread before
   await sending
   expect(store.selectedThreadId).toBe(created.id)
   expect(store.loadingThreadHistory).toBe(false)
+  expect(store.transcriptTurns).toEqual([started.turn])
   expect(store.live).toEqual(started)
   expect(store.outgoingMessage?.message).toBe(local)
   expect(store.outgoingMessage).toMatchObject({ turnId: '1', sending: false })
@@ -537,15 +538,24 @@ test('a sent message stays visible when opening and revisiting its thread before
   expect(store.sentMessageTexts).toEqual([])
   await store.openThread(created.id)
   expect(store.outgoingMessage?.message).toBe(local)
+  expect(store.transcriptTurns).toEqual([])
 
   const userMessage = { id: 'stored', role: 'user', text: 'new thread' } as const
+  const storedTurn = { ...started.turn, messages: [userMessage] }
+  const liveWithInput = { ...started, revision: 2, turn: storedTurn }
+  stream.publish({ type: 'live', threadId: created.id, live: liveWithInput })
+  await Promise.resolve()
+  expect(store.transcriptTurns).toEqual([])
+  expect(store.outgoingMessage?.message).toBe(local)
+  expect(store.sentMessageTexts).toEqual(['new thread'])
+
   read.resolve({
-    ...history(1, 0, null, started), thread: created,
-    turns: [{ ...started.turn, messages: [userMessage] }],
+    ...history(1, 0, null, liveWithInput), thread: created,
+    turns: [storedTurn],
   })
   await Bun.sleep(0)
   expect(store.outgoingMessage).toBeUndefined()
-  expect(store.allTurns[0]?.messages).toEqual([userMessage])
+  expect(store.transcriptTurns[0]?.messages).toEqual([userMessage])
   expect(store.sentMessageTexts).toEqual(['new thread'])
 })
 
@@ -574,6 +584,52 @@ test('only live input for the same receipt replaces the sending bubble before co
   sent.resolve({ thread, turnId: '2', live: own })
   await sending
   expect(store.outgoingMessage).toBeUndefined()
+})
+
+test.each([
+  ['Codex history', 'codex', false],
+  ['ACP replay', 'opencode', false],
+  ['ACP reply absent from replay', 'opencode', true],
+] as const)('%s takes over the acknowledged prompt when a revisited thread has history', async (_scenario, backend, unlinked) => {
+  const selected = { ...thread, backend }
+  const saved = { ...history(1, 0, null), thread: selected }
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const { store, stream } = await openConnectedInbox(async () => saved, `/workspaces/work/agents/${backend}/threads/${thread.id}`)
+  let receipt: string | undefined
+  api.sendMessage = (_scope, _text, _id, _files, _options, id) => {
+    receipt = id
+    return reply.promise
+  }
+  store.draft = 'Keep the prompt visible'
+  const sending = store.sendMessage()
+  const read = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => read.promise
+  await store.openDraft()
+  await store.openThread(thread.id)
+
+  const input = { id: 'input', role: 'user' as const, text: 'Keep the prompt visible' }
+  const active = { ...turn(1, 'inProgress'), messages: [input] }
+  const live = { revision: 2, approvals: [], turnReceiptId: receipt, turn: active }
+  if (!unlinked) stream.publish({ type: 'live', threadId: thread.id, live })
+  expect(store.transcriptTurns).toEqual([])
+  expect(store.outgoingMessage?.message.text).toBe(input.text)
+
+  reply.resolve({ thread: selected, turnId: active.id, live })
+  await sending
+  expect(store.outgoingMessage).toMatchObject({ message: { text: input.text }, sending: false })
+  expect(store.sentMessageTexts).toEqual([input.text])
+
+  const completed = { ...active, status: 'completed' as const }
+  const replacement = unlinked ? { ...completed, unlinkedPreview: true as const, messages: [input,
+    { id: 'reply', role: 'assistant' as const, text: 'Reply available only in the live snapshot' },
+  ] }
+    : { ...completed, id: backend === 'codex' ? active.id : 'replayed' }
+  read.resolve(unlinked ? { ...saved, live: { ...live, revision: 3, turn: replacement, turnIsTransient: true } }
+    : { ...saved, turns: [replacement], live: { revision: 3, approvals: [], storedTurnId: active.id } })
+  await Promise.resolve()
+  expect(store.transcriptTurns).toEqual([replacement])
+  expect(store.outgoingMessage).toBeUndefined()
+  expect(store.sentMessageTexts).toEqual([input.text])
 })
 
 test('a created thread is selected only after the router accepts its URL', async () => {
@@ -617,6 +673,23 @@ test('HTTP renders the workspace while SSE waits for its first response', async 
   stream.onerror()
   expect(store.connection).toBe('offline')
   expect(store.threadHistoryPhase).toBe('ready')
+})
+
+test('an early live event updates controls while the transcript waits for its first history page', async () => {
+  const read = Promise.withResolvers<ThreadHistory>()
+  const { store, stream } = await openConnectedInbox(() => read.promise)
+  const current = { ...turn(31, 'inProgress'), messages: [{ id: 'prompt', role: 'user' as const, text: 'Latest prompt' }] }
+  stream.publish({ type: 'live', threadId: thread.id, live: { revision: 2, approvals: [], turn: current } })
+
+  expect(store.allTurns).toEqual([current])
+  expect(store.canStop).toBe(true)
+  expect(store.transcriptTurns).toEqual([])
+
+  read.resolve(history(1, 30, 'older', { revision: 1, approvals: [] }))
+  await Bun.sleep(0)
+
+  expect(store.transcriptTurns).toEqual([...history(1, 30, 'older').turns.toReversed(), current])
+  expect(store.turnCursor).toBe('older')
 })
 
 test('an offline composer keeps the draft and resumes sending when the stream reconnects', async () => {
@@ -1046,7 +1119,7 @@ test('reconnect preserves the visible reply while accepting a restarted server r
   const reloaded = Promise.withResolvers<ThreadHistory>()
   api.getThreadHistory = () => reloaded.promise
   stream.onopen()
-  expect(store.allTurns[0]?.messages).toEqual([reply])
+  expect(store.transcriptTurns[0]?.messages).toEqual([reply])
   expect(store.loadingThreadHistory).toBe(false)
   const completed = { ...started, status: 'completed' } as const
   reloaded.resolve({ ...history(1, 0, null, { revision: 1, approvals: [], turn: completed }), turns: [completed] })

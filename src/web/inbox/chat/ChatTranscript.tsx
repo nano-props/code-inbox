@@ -55,10 +55,11 @@ export const ChatTranscript = defineComponent({
 
     return () => {
       const liveTurn = inbox.live.turn
+      const turns = inbox.transcriptTurns
       const outgoing = inbox.outgoingMessage
       const outgoingBubble = outgoing && renderMessage(outgoing.message, outgoing.sending)
       const hasMessage = (message: Message) => Boolean(message.text || message.attachments?.length)
-      const hasContent = outgoing || inbox.active || inbox.allTurns.some((turn) =>
+      const hasContent = outgoing || inbox.active || turns.some((turn) =>
         turn.activity || turn.error || turn.stopReason || turn.messages.some(hasMessage),
       )
       return (
@@ -96,7 +97,7 @@ export const ChatTranscript = defineComponent({
                 </div>
               )}
               <div class="mx-auto grid w-full max-w-[53rem] gap-4" ref={messageList}>
-                {inbox.allTurns.map((turn) => {
+                {turns.map((turn) => {
                   const isLive = turn.id === liveTurn?.id
                   const messages = turn.messages.filter(hasMessage)
                   const assistant = messages.findIndex((message) => message.role === 'assistant')

@@ -133,7 +133,7 @@ export const useInbox = defineStore('inbox', () => {
   const draftFiles = computed(() => currentDraft.value.files)
   const submissions = shallowReactive(new Map<string, Submission>())
   const submission = computed(() => submissions.get(currentDraftKey.value))
-  const acceptedMessages = shallowReactive(new Map<string, { message: Message; turnId: string }>())
+  const acceptedMessages = shallowReactive(new Map<string, { message: Message; turnId: string; untilHistory: boolean }>())
   const deliveryPhase = computed(() => submission.value?.phase)
   const draftSending = computed(() => deliveryPhase.value === 'sending' || deliveryPhase.value === 'checking')
   const canCheckDelivery = computed(() => connection.value === 'online' && !showArchived.value
@@ -219,9 +219,12 @@ export const useInbox = defineStore('inbox', () => {
     const visible = !live.value.turn && turn.status === 'inProgress' ? { ...turn, status: 'recorded' as const } : turn
     return byId([...historyTurns, withHistoryInput(visible, stored)])
   })
+  // The stream can deliver a turn before the first page of history.
+  const transcriptTurns = computed(() => selectedThreadId.value && threadHistoryPhase.value !== 'ready' ? [] : allTurns.value)
   const acceptedMessage = computed(() => acceptedMessages.get(currentDraftKey.value))
-  const acceptedTurn = computed(() => allTurns.value.find((turn) => turn.id === acceptedMessage.value?.turnId))
-  const inputResolved = computed(() => acceptedTurn.value?.messages.some(isUserMessage)
+  const acceptedTurn = computed(() => transcriptTurns.value.find((turn) => turn.id === acceptedMessage.value?.turnId))
+  const inputResolved = computed(() => (acceptedMessage.value?.untilHistory && threadHistoryPhase.value === 'ready')
+    || acceptedTurn.value?.messages.some(isUserMessage)
     || turns.value.some((turn) => turn.id === acceptedMessage.value?.turnId && turn.status !== 'inProgress'))
   watch([acceptedMessage, inputResolved], ([, resolved]) => {
     if (resolved) acceptedMessages.delete(currentDraftKey.value)
@@ -231,7 +234,7 @@ export const useInbox = defineStore('inbox', () => {
     if (attempt?.phase === 'sending' && (selectedThreadId.value || attempt.version === navigation.value || router?.currentRoute.value.name === 'draft')) {
       if (!attempt.accepted || !selectedThreadId.value) {
         const observed = live.value.turnReceiptId === attempt.message.id ? live.value.turn : undefined
-        const turn = observed && allTurns.value.find((turn) => turn.id === observed.id)
+        const turn = observed && transcriptTurns.value.find((turn) => turn.id === observed.id)
         if (turn?.messages.some(isUserMessage)) return
         return { message: attempt.message, turnId: turn?.id, sending: !attempt.accepted && !observed }
       }
@@ -245,7 +248,7 @@ export const useInbox = defineStore('inbox', () => {
     const entries: string[] = []
     const outgoing = outgoingMessage.value
     const accepted = outgoing && !outgoing.sending && outgoing.message.text.trim() ? outgoing : undefined
-    for (const turn of allTurns.value) {
+    for (const turn of transcriptTurns.value) {
       if (accepted?.turnId === turn.id) entries.push(accepted.message.text)
       for (const message of turn.messages) {
         if (message.role === 'user' && message.text.trim()) entries.push(message.text)
@@ -776,8 +779,13 @@ export const useInbox = defineStore('inbox', () => {
       }
 
       if (drafts.get(key) === attempt.draft) drafts.delete(key)
-      if (backend === 'codex' && (result.live.turn?.id !== result.turnId || !result.live.turn.messages.some(isUserMessage))) {
-        acceptedMessages.set(draftKey(workspaceId, backend, result.thread.id), { message: attempt.message, turnId: result.turnId })
+      const needsCodexFallback = backend === 'codex' && (result.live.turn?.id !== result.turnId || !result.live.turn.messages.some(isUserMessage))
+      const waitingForHistory = currentScope && selectedThreadId.value === result.thread.id && threadHistoryPhase.value !== 'ready'
+      if (needsCodexFallback || waitingForHistory) {
+        // ACP history can replay the prompt under a different turn ID.
+        acceptedMessages.set(draftKey(workspaceId, backend, result.thread.id), {
+          message: attempt.message, turnId: result.turnId, untilHistory: backend !== 'codex',
+        })
       }
       applyReceiptLive(result.thread.id, result.live)
       submissions.set(key, { ...(current() ?? record), accepted: result })
@@ -895,7 +903,9 @@ export const useInbox = defineStore('inbox', () => {
       const currentSubmission = submission.value
       const receiptId = !currentSubmission ? receiptAtStart
         : currentSubmission.version === navigation.value ? currentSubmission.message.id : undefined
-      acceptLive(id, snapshot, 'history', tailId, receiptId)
+      const accepted = acceptedMessage.value
+      const acceptedReceiptId = accepted && accepted.turnId === snapshot.turn?.id ? accepted.message.id : undefined
+      acceptLive(id, snapshot, 'history', tailId, receiptId ?? acceptedReceiptId)
       reconcileHistoryPreview(result.replays)
       threadHistoryPhase.value = 'ready'
       if (hasFinishedTransientTurn(live.value) && live.value.turn?.id !== replayingTurnId
@@ -1346,6 +1356,7 @@ export const useInbox = defineStore('inbox', () => {
     sentMessageTexts,
     active,
     allTurns,
+    transcriptTurns,
     threadTitle,
     start,
     stop,
