@@ -112,7 +112,7 @@ export const ChatTranscript = defineComponent({
                       <TurnProgress
                         turn={turn}
                         awaitingApproval={isLive && inbox.live.approvals.length > 0}
-                        offline={inbox.connection !== 'online'}
+                        liveReady={inbox.connection === 'online' && inbox.threadSync !== 'recovery'}
                       />
                       {messages.slice(boundary).map((message) => renderMessage(message))}
                       {error && <p role={isLive ? 'alert' : undefined} class="text-danger-text wrap-anywhere">{error}</p>}

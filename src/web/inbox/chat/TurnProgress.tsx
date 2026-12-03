@@ -113,14 +113,14 @@ function renderAction(item: Exclude<ActivityItem, { kind: 'summary' }>, active: 
 const progressClass = 'w-[min(100%,42rem)] min-w-0 text-inbox-sm text-muted'
 const progressListClass = 'grid min-w-0 gap-[0.35rem]'
 
-function renderProgress({ turn, elapsed, awaitingApproval, offline }: {
+function renderProgress({ turn, elapsed, awaitingApproval, liveReady }: {
   turn: Turn
   elapsed: number
   awaitingApproval: boolean
-  offline: boolean
+  liveReady: boolean
 }) {
   const active = turn.status === 'inProgress'
-  const liveProgress = active && !offline
+  const liveProgress = active && liveReady
   const { items = [], plan } = turn.activity ?? {}
   const hasDetails = Boolean(items.length || plan?.steps.length || plan?.explanation)
   const status = liveProgress ? t(awaitingApproval ? 'activityAwaitingApproval' : 'working') : t('activityLog')
@@ -191,7 +191,7 @@ export const TurnProgress = defineComponent({
   props: {
     turn: { type: Object as PropType<Turn>, required: true },
     awaitingApproval: Boolean,
-    offline: Boolean,
+    liveReady: Boolean,
   },
   setup(props) {
     const elapsed = ref(0)
@@ -214,7 +214,7 @@ export const TurnProgress = defineComponent({
       turn: props.turn,
       elapsed: elapsed.value,
       awaitingApproval: props.awaitingApproval,
-      offline: props.offline,
+      liveReady: props.liveReady,
     })
   },
 })

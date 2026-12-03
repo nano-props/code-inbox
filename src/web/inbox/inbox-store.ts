@@ -950,8 +950,7 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function reconnectEvents() {
-    if ((connection.value !== 'offline' && connection.value !== 'online') || !activeWorkspaceId.value || !hasActiveBackend.value) return
-    closeActiveEventStream?.()
+    if (connection.value !== 'offline' || !activeWorkspaceId.value || !hasActiveBackend.value) return
     openEventStream(threadScope.value, 'reconnecting')
   }
 

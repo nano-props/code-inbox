@@ -865,12 +865,12 @@ test('heartbeats keep the stream open and silence triggers a resync', async () =
   }
 })
 
-test('manual reconnect can replace a stream still marked online', async () => {
+test('manual reconnect leaves an online stream open', async () => {
   const { store, stream, streams } = await openConnectedInbox(async () => history(1, 0, null))
   store.reconnectEvents()
-  expect(stream.readyState).toBe(stream.CLOSED)
-  expect(store.connection).toBe('reconnecting')
-  expect(streams).toHaveLength(2)
+  expect(stream.readyState).not.toBe(stream.CLOSED)
+  expect(store.connection).toBe('online')
+  expect(streams).toHaveLength(1)
 })
 
 test('a slow workspace check survives stream replacement and cancels retries for a removed workspace', async () => {
@@ -1105,7 +1105,7 @@ test('a send response from before reconnect cannot overwrite the new stream', as
 
 test.each([false, true])('reconnect retains the current unlinked ACP reply (send response first: %s)', async (sendFirst) => {
   const acpThread = { ...thread, backend: 'opencode' as const }
-  const { store, streams } = await openConnectedInbox(
+  const { store, stream, streams } = await openConnectedInbox(
     async () => ({ ...history(1, 0, null), thread: acpThread }),
     '/workspaces/work/agents/opencode/threads/thread',
   )
@@ -1126,6 +1126,7 @@ test.each([false, true])('reconnect retains the current unlinked ACP reply (send
     ...recovered, revision: 1, turn: turn(1, 'inProgress'),
   } }
   api.getThreadHistory = () => recover.promise
+  stream.onerror()
   store.reconnectEvents()
   streams[1]!.onopen()
   if (sendFirst) {
@@ -1837,7 +1838,7 @@ test('reconnect checks the receipt of a draft that finished while offline', asyn
 test('a draft receipt recovered on reconnect updates the list without reopening the chat', async () => {
   const created = { ...thread, id: 'created' }
   const messageReceipt = jest.fn(async () => ({ thread: created, turnId: '1', live: { revision: 1, approvals: [] } }))
-  const { store, streams, router } = await openConnectedInbox(
+  const { store, stream, streams, router } = await openConnectedInbox(
     async () => history(1, 0, null),
     '/workspaces/work/agents/codex/draft',
     { sendMessage: async () => { throw new AppError('messageDeliveryUnknown') }, messageReceipt },
@@ -1849,6 +1850,7 @@ test('a draft receipt recovered on reconnect updates the list without reopening 
   const fresh = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
   const list = jest.fn<typeof api.listThreads>().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
   api.listThreads = list
+  stream.onerror()
   store.reconnectEvents()
   streams[1]!.onopen()
   await Bun.sleep(0)

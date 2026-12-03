@@ -74,14 +74,17 @@ export const InboxPage = defineComponent({
         return {
           label: t(reconnecting ? 'connecting' : 'liveDisconnected'),
           tone: reconnecting ? undefined : 'warning',
-          actions: [reconnect],
+          actions: reconnecting && historyReady.value ? undefined : [reconnect],
           placement: recoveryPlacement,
         }
       }
       if (inbox.loadingThreadHistory) {
         return { label: t('loadingThread'), placement: recovering ? 'docked' : 'initial' }
       }
-      if (historyReady.value && inbox.threadSync) return { label: t('syncingThread'), placement: 'floating' }
+      if (historyReady.value && (inbox.connection === 'connecting' || inbox.threadSync === 'initial')) {
+        return { label: t('syncingThread'), placement: 'initial' }
+      }
+      if (historyReady.value && recovering) return { label: t('syncingThread'), placement: 'floating' }
     })
 
     async function retryThreadHistory() {
@@ -141,7 +144,6 @@ export const InboxPage = defineComponent({
                     <FloatingChatNotice
                       key={inbox.navigation}
                       notice={floating ? notice : undefined}
-                      hasEarlierTurns={Boolean(inbox.turnCursor)}
                     />
                   )}
                   {notice && (placement === 'initial' || placement === 'center') && (
