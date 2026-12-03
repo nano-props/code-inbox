@@ -1,8 +1,11 @@
-import { expect, jest, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { threadEventStream } from '#/server/threads/thread-event-stream.ts'
 import type { PendingThreadEvent } from '#/server/threads/thread-service.ts'
 
-test('SSE coalesces snapshots, resumes draining when read, and unsubscribes on abort', async () => {
+beforeEach(() => { jest.useFakeTimers() })
+afterEach(() => { jest.useRealTimers() })
+
+test('SSE coalesces snapshots, resumes draining when read, and cleans up on abort', async () => {
   const signal = new AbortController()
   const decoder = new TextDecoder()
   let publish: (event: PendingThreadEvent) => void = () => {}
@@ -25,7 +28,7 @@ test('SSE coalesces snapshots, resumes draining when read, and unsubscribes on a
     publish({ type: 'threadListInvalidated' })
     publish({ type: 'live', threadId: 'thread', revision: 1 })
     publish({ type: 'live', threadId: 'thread', revision: 2 })
-    await Bun.sleep(120)
+    jest.advanceTimersToNextTimer()
     expect(reads).toBe(0)
     expect(decoder.decode((await reader.read()).value)).toBe('data: {"type":"threadListInvalidated"}\n\n')
     expect(decoder.decode((await reader.read()).value)).toBe(
@@ -33,14 +36,17 @@ test('SSE coalesces snapshots, resumes draining when read, and unsubscribes on a
     )
     expect(reads).toBe(1)
     publish({ type: 'threadPlacementChanged', threadId: 'thread', action: 'archive', revision: 2 })
+    expect(jest.getTimerCount()).toBe(2)
   } finally {
     signal.abort()
   }
   expect(unsubscribed).toBe(true)
+  expect(jest.getTimerCount()).toBe(0)
   expect((await reader.read()).done).toBe(true)
 })
 
 test('a waiting reader receives each queued frame once', async () => {
+  const signal = new AbortController()
   const decoder = new TextDecoder()
   let publish: (event: PendingThreadEvent) => void = () => {}
   const reader = threadEventStream({
@@ -49,7 +55,7 @@ test('a waiting reader receives each queued frame once', async () => {
       return () => {}
     },
     live: () => ({ approvals: [], revision: 0 }),
-  }, '/workspace', new AbortController().signal, () => true).getReader()
+  }, '/workspace', signal.signal, () => true).getReader()
 
   try {
     await reader.read()
@@ -57,15 +63,18 @@ test('a waiting reader receives each queued frame once', async () => {
     const archived = reader.read()
     publish({ type: 'threadRenamed', threadId: 'thread', name: 'Updated', revision: 1 })
     publish({ type: 'threadPlacementChanged', threadId: 'thread', action: 'archive', revision: 2 })
+    jest.advanceTimersToNextTimer()
     expect(decoder.decode((await renamed).value)).toStartWith('data: {"type":"threadRenamed"')
     expect(decoder.decode((await archived).value)).toStartWith('data: {"type":"threadPlacementChanged"')
+    // Give a repeat queued for the next batch a chance to reach the reader.
+    jest.advanceTimersByTime(80)
   } finally {
-    await reader.cancel()
+    signal.abort()
   }
+  expect((await reader.read()).done).toBe(true)
 })
 
 test('idle streams send a heartbeat event and stop the interval on cancellation', async () => {
-  jest.useFakeTimers()
   const isValid = jest.fn(() => true)
   const reader = threadEventStream({ subscribe: () => () => {}, live: () => ({ approvals: [], revision: 0 }) },
     '/workspace', new AbortController().signal, isValid).getReader()
@@ -79,6 +88,5 @@ test('idle streams send a heartbeat event and stop the interval on cancellation'
     expect(isValid).toHaveBeenCalledTimes(1)
   } finally {
     await reader.cancel()
-    jest.useRealTimers()
   }
 })

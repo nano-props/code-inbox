@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import { mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,10 +8,23 @@ import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
 import { replayAcpHistory } from '#/server/threads/acp/acp-turn.ts'
 
 let cleanup: (() => Promise<void>) | undefined
-afterEach(async () => { await cleanup?.() })
+afterEach(async () => {
+  const dispose = cleanup
+  cleanup = undefined
+  await dispose?.()
+})
 
 async function fixture() {
-  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'inbox-acp-test-')))
+  const directory = await mkdtemp(join(tmpdir(), 'inbox-acp-test-'))
+  let stopAgent: (() => Promise<void>) | undefined
+  cleanup = async () => {
+    try {
+      await stopAgent?.()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+  const workspace = await realpath(directory)
   const executable = join(workspace, 'agent.ts')
   const deletionFile = join(workspace, 'deleted')
   await writeFile(executable, `#!${process.execPath}
@@ -25,6 +38,7 @@ const followups = new Set()
 const repeatedPrompts = new Map()
 const permissionReplies = new Map()
 let nextSessionId = 0
+let ignoredCancel = false
 function send(fields) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...fields }) + '\\n')
 }
@@ -173,7 +187,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       break
     }
     case 'session/cancel':
-      if (existsSync('ignore-cancel')) break
+      if (!ignoredCancel && existsSync('ignore-first-cancel')) {
+        ignoredCancel = true
+        break
+      }
       pending.get(sessionId)?.({ stopReason: 'cancelled' })
       pending.delete(sessionId)
       break
@@ -185,11 +202,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     backend: 'opencode', executable, cwd: workspace, uploadDir: storage.directory,
     includeSession: ({ sessionId }) => sessionId !== 'child',
   })
+  stopAgent = backend.stop
   const service = createThreadService(backend, storage)
-  cleanup = async () => {
-    await backend.stop()
-    await rm(workspace, { recursive: true, force: true })
-  }
   return { service, workspace, deletionFile }
 }
 
@@ -298,8 +312,7 @@ test('ACP keeps an unknown receipt without locking the session after a prompt er
 
 test('ACP reports an ignored stop and still accepts a later cancellation', async () => {
   const { service, workspace } = await fixture()
-  const flag = join(workspace, 'ignore-cancel')
-  await writeFile(flag, '')
+  await writeFile(join(workspace, 'ignore-first-cancel'), '')
   const dispatch = Promise.withResolvers<{ threadId: string; turnId: string }>()
   const unsubscribe = service.subscribe(workspace, (event) => {
     if (event.type !== 'live') return
@@ -308,18 +321,28 @@ test('ACP reports an ignored stop and still accepts a later cancellation', async
   })
   try {
     const sending = service.sendMessage(workspace, undefined, 'hold', [], {}, 'waiting')
+    // Keep fixture shutdown from reporting an extra rejection if an assertion fails first.
+    void sending.catch(() => {})
     const { threadId, turnId } = await dispatch.promise
     await expect(service.interruptThread(workspace, threadId, 'previous-turn')).resolves.toBeUndefined()
-    await expect(service.interruptThread(workspace, threadId, turnId)).rejects.toMatchObject({ code: 'stopUnconfirmed' })
+    jest.useFakeTimers()
+    try {
+      const startedAt = Date.now()
+      const stopping = service.interruptThread(workspace, threadId, turnId)
+      jest.advanceTimersToNextTimer()
+      await expect(stopping).rejects.toMatchObject({ code: 'stopUnconfirmed' })
+      expect(Date.now() - startedAt).toBe(5_000)
+    } finally {
+      jest.useRealTimers()
+    }
     expect(service.live(threadId).pendingTurn?.id).toBe(turnId)
     await expect(service.sendMessage(workspace, threadId, 'next', [], {}, 'next')).rejects.toMatchObject({ code: 'replyRunning' })
-    await rm(flag)
     await service.interruptThread(workspace, threadId, turnId)
     expect((await sending).live.turn?.status).toBe('interrupted')
   } finally {
     unsubscribe()
   }
-}, 10_000)
+})
 
 test('ACP gives each live turn its own identity even when the agent omits a cancelled turn from replay', async () => {
   const { service, workspace } = await fixture()
@@ -376,7 +399,7 @@ test('ACP replaces the completed live view with the history supplied by the agen
   expect(await service.messageReceipt(workspace, 'original')).toMatchObject({ turnId })
 })
 
-test.each([undefined, 'external'])('ACP preserves a cancelled turn absent from replay (session: %s)', async (session) => {
+test.each([['new session', undefined], ['existing session', 'external']] as const)('ACP preserves a cancelled turn absent from replay (%s)', async (_label, session) => {
   const { service, workspace } = await fixture()
   const cancelled = await service.sendMessage(workspace, session, 'repeat')
   expect(cancelled.live.turn?.status).toBe('interrupted')
@@ -525,7 +548,7 @@ test('ACP keeps the previous replay identity when its answer arrives after the s
   }
 })
 
-test.each([[false, 3], [true, 2]] as const)('ACP requires Agent IDs to align identical prompts (agent IDs: %s, turns: %d)', async (hasIds, count) => {
+test.each([['without Agent IDs', false, 3], ['with Agent IDs', true, 2]] as const)('ACP replays identical prompts %s', async (_label, hasIds, count) => {
   const { service, workspace } = await fixture()
   if (hasIds) await writeFile(join(workspace, 'repeat-ids'), '')
   const completed = new Map(Array.from({ length: count }, (_, index) => [String(index), Promise.withResolvers<void>()]))
@@ -611,7 +634,7 @@ test.each(['missing', 'missing-opencode'])('ACP preserves the live reply on othe
   unsubscribe()
 })
 
-test('ACP returns the ten latest turns and uses cached history for the older page', async () => {
+test('ACP pages through cached history and refreshes the latest page from the agent', async () => {
   const { service, workspace } = await fixture()
   await writeFile(join(workspace, 'long-history'), '')
   const latest = await service.getThreadHistory(workspace, 'external')
@@ -619,25 +642,21 @@ test('ACP returns the ten latest turns and uses cached history for the older pag
     .toEqual(Array.from({ length: 10 }, (_, index) => 'Message ' + (12 - index)))
   expect(latest.nextCursor).toBe('2')
 
-  await writeFile(join(workspace, 'load-error'), '')
+  const loadError = join(workspace, 'load-error')
+  await writeFile(loadError, '')
   const older = await service.getThreadHistory(workspace, 'external', latest.nextCursor!)
   expect(older.turns.map(({ messages }) => messages[0]?.text)).toEqual(['Message 2', 'Original message'])
   expect(older.nextCursor).toBeNull()
-})
-
-test('ACP reuses cached history for older pages and checks the agent for the latest page', async () => {
-  const { service, workspace } = await fixture()
-  const initial = await service.getThreadHistory(workspace, 'external')
-  await writeFile(join(workspace, 'replacement'), '')
-  await writeFile(join(workspace, 'load-error'), '')
-
-  const older = await service.getThreadHistory(workspace, 'external', '1')
-  expect(older.turns).toEqual(initial.turns)
   await expect(service.getThreadHistory(workspace, 'external')).rejects.toThrow('History is temporarily unavailable')
 
-  await rm(join(workspace, 'load-error'))
-  const latest = await service.getThreadHistory(workspace, 'external')
-  expect(latest.turns[0]?.messages[0]?.text).toBe('Reloaded message')
+  await writeFile(join(workspace, 'replacement'), '')
+  await rm(loadError)
+  const refreshed = await service.getThreadHistory(workspace, 'external')
+  expect(refreshed.turns).toEqual(latest.turns)
+  expect(refreshed.nextCursor).toBe(latest.nextCursor)
+  await writeFile(loadError, '')
+  const refreshedOlder = await service.getThreadHistory(workspace, 'external', refreshed.nextCursor!)
+  expect(refreshedOlder.turns.map(({ messages }) => messages[0]?.text)).toEqual(['Message 2', 'Reloaded message'])
 })
 
 test('ACP reloads native history after evicting an idle session', async () => {
