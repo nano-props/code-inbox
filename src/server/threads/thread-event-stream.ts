@@ -65,7 +65,7 @@ export function threadEventStream(
       }
       const heartbeat = setInterval(() => {
         if (!isValid()) return close()
-        if (!pending.size && hasSpace()) write(': keepalive\n\n')
+        if (!pending.size && hasSpace()) write('event: heartbeat\ndata: keepalive\n\n')
       }, heartbeatInterval)
       cleanup = () => {
         clearTimeout(batch)

@@ -106,6 +106,7 @@ export const ChatTranscript = defineComponent({
                   if (!messages.length && !turn.activity && !error && !isLive && !inTurn) return null
                   return (
                     <div class="grid min-w-0 gap-[0.65rem]" key={turn.id}>
+                      {turn.unlinkedPreview && <p class="text-ui text-muted">{t('liveReplyPreview')}</p>}
                       {inTurn && outgoingBubble}
                       {messages.slice(0, boundary).map((message) => renderMessage(message))}
                       <TurnProgress

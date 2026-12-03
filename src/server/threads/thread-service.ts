@@ -1,12 +1,12 @@
-import type { Approval, FileChange, LiveThread, Message, MessageResult, ModelCatalog, SendOptions, Thread, ThreadListPage, ThreadAction, ThreadEvent, ThreadHistory, ThreadMutation, TurnActivity } from '#/shared/threads.ts'
-import { hasFinishedTransientTurn } from '#/shared/threads.ts'
+import type { Approval, FileChange, LiveThread, Message, MessageReceipt, MessageResult, ModelCatalog, SendOptions, Thread, ThreadListPage, ThreadAction, ThreadEvent, ThreadHistory, ThreadMutation, Turn, TurnActivity } from '#/shared/threads.ts'
+import { activeTurnId, canUseReplayedTurn } from '#/shared/threads.ts'
 import { AppError } from '#/shared/errors.ts'
 import { attachmentName } from '#/shared/attachments.ts'
 import { appendSummary, mergeActivity } from '#/server/threads/turn-activity.ts'
 import type { AttachmentStore } from '#/server/threads/message-attachments.ts'
 import { createMessageReceipts, UnconfirmedMessage } from '#/server/threads/message-receipts.ts'
 import { TurnStartRejected } from '#/server/threads/thread-backend.ts'
-import type { ThreadBackend } from '#/server/threads/thread-backend.ts'
+import type { ThreadBackend, TurnSnapshot } from '#/server/threads/thread-backend.ts'
 
 const completedRuntimeLimit = 128
 
@@ -15,6 +15,20 @@ export type PendingThreadEvent = Exclude<ThreadEvent, { type: 'live' }>
 
 type ThreadListener = (event: PendingThreadEvent) => void
 
+function mergeMessages(earlier: readonly Message[] = [], latest: readonly Message[] = []) {
+  const messages = new Map(earlier.map((message) => [message.id, message]))
+  for (const message of latest) messages.set(message.id, message)
+  return Array.from(messages.values())
+}
+
+function lastTurnId(state: LiveThread) {
+  return state.turn?.id ?? state.storedTurnId
+}
+
+function isCompletedRuntime(state: LiveThread) {
+  return Boolean(lastTurnId(state) && !activeTurnId(state) && !state.approvals.length)
+}
+
 export interface ThreadService {
   live(threadId: string): LiveThread
   subscribe(workspace: string, listener: ThreadListener): () => void
@@ -22,8 +36,8 @@ export interface ThreadService {
   listThreads(workspace: string, cursor?: string, archived?: boolean): Promise<ThreadListPage>
   getThreadHistory(workspace: string, threadId: string, cursor?: string): Promise<ThreadHistory>
   sendMessage(workspace: string, threadId: string | undefined, text: string, files?: readonly File[], options?: SendOptions, receiptId?: string): Promise<MessageResult>
-  messageReceipt(workspace: string, id: string): Promise<MessageResult>
-  interruptThread(workspace: string, threadId: string): Promise<void>
+  messageReceipt(workspace: string, id: string): Promise<MessageReceipt>
+  interruptThread(workspace: string, threadId: string, expectedTurnId: string): Promise<void>
   renameThread(workspace: string, threadId: string, name: string): Promise<ThreadMutation>
   changeThread(workspace: string, threadId: string, action: ThreadAction): Promise<ThreadMutation>
   decideApproval(workspace: string, threadId: string, key: string, optionId: string): void
@@ -31,18 +45,19 @@ export interface ThreadService {
 
 export function createThreadService(backend: ThreadBackend, attachments: AttachmentStore): ThreadService {
   const runtimes = new Map<string, LiveThread>()
-  const completedRuntimes = new Set<string>()
+  // This local fallback can be replaced by the agent's history for the same turn.
+  const disconnectedTurns = new WeakSet<Turn>()
   const subscribers = new Map<string, Set<ThreadListener>>()
   const approvals = new Map<string, { threadId: string; itemId: string; options: Approval['options']; respond: (optionId: string) => void }>()
   const fileChanges = new Map<string, Map<string, FileChange[]>>()
-  const starting = new Map<string, { id: string; previousTurnId?: string } | undefined>()
+  const starting = new Set<string>()
   const changing = new Set<string>()
   // The first turn can be live before the backend exposes it through stored history.
   const freshThreads = new Map<string, Thread>()
   const managed = new Map<string, string>()
   const receipts = createMessageReceipts((id) => {
     if (!runtimes.has(id) && !starting.has(id)) managed.delete(id)
-  })
+  }, ({ thread, turnId }) => activeTurnId(live(thread.id)) === turnId)
   let revision = 0
   let metadataRevision = 0
   let processGeneration = 0
@@ -51,12 +66,18 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     return runtimes.get(threadId) ?? { approvals: [], revision: 0 }
   }
 
+  function liveSnapshot(threadId: string): LiveThread {
+    // An empty runtime from an HTTP read still supersedes events published before the read.
+    return runtimes.get(threadId) ?? { approvals: [], revision }
+  }
+
   function subscribe(workspace: string, listener: ThreadListener) {
     const listeners = subscribers.get(workspace) ?? new Set<ThreadListener>()
     listeners.add(listener)
     subscribers.set(workspace, listeners)
     for (const [threadId, state] of runtimes) {
-      if (state.pendingTurn && managed.get(threadId) === workspace) {
+      if ((state.pendingTurn || (state.turnReceiptId && state.turn?.status === 'inProgress')) &&
+        managed.get(threadId) === workspace) {
         listener({ type: 'live', threadId, revision: state.revision })
       }
     }
@@ -77,13 +98,16 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     return mutation
   }
 
+  function clearTurnResources(threadId: string, state: LiveThread) {
+    freshThreads.delete(threadId)
+    fileChanges.delete(threadId)
+    for (const approval of state.approvals) approvals.delete(approval.id)
+  }
+
   function changeThreadPlacement(workspace: string, threadId: string, action: ThreadAction) {
     if (action !== 'unarchive') {
-      for (const approval of live(threadId).approvals) approvals.delete(approval.id)
+      clearTurnResources(threadId, live(threadId))
       runtimes.delete(threadId)
-      completedRuntimes.delete(threadId)
-      fileChanges.delete(threadId)
-      freshThreads.delete(threadId)
       managed.delete(threadId)
       receipts.forgetThread(threadId)
     }
@@ -93,41 +117,98 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
   }
 
   function pruneCompletedRuntimes() {
-    for (const threadId of completedRuntimes) {
-      if (completedRuntimes.size <= completedRuntimeLimit) break
+    if (runtimes.size <= completedRuntimeLimit) return
+    let completed = 0
+    for (const state of runtimes.values()) if (isCompletedRuntime(state)) completed++
+    for (const [threadId, state] of runtimes) {
+      if (completed <= completedRuntimeLimit) break
       // Keep a fast completion available until the send returns.
-      if (starting.has(threadId) || receipts.isUnconfirmed(threadId)) continue
-      completedRuntimes.delete(threadId)
+      if (!isCompletedRuntime(state) || starting.has(threadId) || receipts.isUnconfirmed(threadId)) continue
       runtimes.delete(threadId)
+      completed--
       freshThreads.delete(threadId)
       fileChanges.delete(threadId)
       managed.delete(threadId)
     }
   }
 
-  function update(threadId: string, state: Omit<LiveThread, 'revision'>) {
+  function update(threadId: string, state: Omit<LiveThread, 'revision'>, receiptId?: string) {
     const previous = live(threadId)
-    const startingReceipt = starting.get(threadId)
-    const turnId = state.turn?.id
-    const turnReceiptId = turnId === previous.turn?.id
-      ? previous.turnReceiptId
-      : turnId !== startingReceipt?.previousTurnId ? startingReceipt?.id : undefined
-    const snapshot = { ...state, turnReceiptId, revision: ++revision }
-    if (state.turn || state.pendingTurn || state.approvals.length) runtimes.set(threadId, snapshot)
+    const storedTurnId = state.turn ? undefined : state.storedTurnId
+    const turnId = state.turn?.id ?? storedTurnId
+    const turnReceiptId = receiptId ?? (turnId === lastTurnId(previous) ? previous.turnReceiptId : undefined)
+    const snapshot = { ...state, storedTurnId, turnReceiptId, revision: ++revision }
+    const completed = isCompletedRuntime(snapshot)
+    if (completed) runtimes.delete(threadId)
+    if (turnId || state.pendingTurn || state.approvals.length) runtimes.set(threadId, snapshot)
     else runtimes.delete(threadId)
-    completedRuntimes.delete(threadId)
-    if (state.turn && state.turn.status !== 'inProgress' && !state.approvals.length) {
-      completedRuntimes.add(threadId)
-    }
     const workspace = managed.get(threadId)
     if (workspace !== undefined) {
       publish(workspace, { type: 'live', threadId, revision: snapshot.revision })
-      if (state.turn && (turnId !== previous.turn?.id ||
+      if (state.turn && (turnId !== lastTurnId(previous) ||
         (previous.turn?.status === 'inProgress' && state.turn.status !== 'inProgress'))) {
         publish(workspace, { type: 'threadListInvalidated' })
       }
     }
-    pruneCompletedRuntimes()
+    if (completed) pruneCompletedRuntimes()
+  }
+
+  function confirmTurnReceipt(threadId: string, turnId: string, receiptId?: string) {
+    const workspace = managed.get(threadId)
+    return workspace !== undefined && receipts.confirmTurn(workspace, threadId, turnId, receiptId, processGeneration)
+  }
+
+  function associateTurnReceipt(threadId: string, state: LiveThread, receiptId?: string) {
+    if (receiptId && state.turnReceiptId !== receiptId) update(threadId, state, receiptId)
+  }
+
+  function rememberStoredTurn(threadId: string, state: LiveThread, turns: Turn[], replayedTurnId?: string) {
+    const turn = state.turn
+    if (!turn || activeTurnId(state) || state.approvals.length) return state
+    if (replayedTurnId !== turn.id && !turns.some(({ id, status }) => id === turn.id && status !== 'inProgress')) return state
+
+    // Keep the identity for late events, but release the body that the provider just supplied.
+    const stored = { ...state, turn: undefined, turnIsTransient: undefined, storedTurnId: turn.id }
+    runtimes.set(threadId, stored)
+    return stored
+  }
+
+  type Completion = { transient?: true; receiptId?: string; disconnected?: boolean }
+
+  function finishTurn(threadId: string, turn: Turn, completion: Completion = {}) {
+    if (turn.status === 'inProgress') return
+    const state = live(threadId)
+    const activeId = activeTurnId(state)
+    if (activeId && activeId !== turn.id) return
+
+    const currentId = lastTurnId(state)
+    if (!activeId && currentId && currentId !== turn.id && receipts.hasAcceptedTurn(threadId, turn.id)) return
+    const confirmed = confirmTurnReceipt(threadId, turn.id, completion.receiptId)
+    if (state.storedTurnId === turn.id) {
+      associateTurnReceipt(threadId, state, completion.receiptId)
+      return
+    }
+    if (!activeId && currentId && currentId !== turn.id && !confirmed && !starting.has(threadId)) return
+    storeFinishedTurn(threadId, state, turn, completion)
+  }
+
+  function storeFinishedTurn(threadId: string, state: LiveThread, turn: Turn, { transient, receiptId, disconnected }: Completion) {
+    const previous = state.turn?.id === turn.id ? state.turn : undefined
+    clearTurnResources(threadId, state)
+    const finished: Turn = {
+      ...turn,
+      startedAt: turn.startedAt ?? previous?.startedAt,
+      activity: mergeActivity(previous?.activity, turn.activity),
+      messages: mergeMessages(previous?.messages, turn.messages).map((message) =>
+        message.streaming ? { ...message, streaming: false } : message,
+      ),
+    }
+    if (disconnected) disconnectedTurns.add(finished)
+    update(threadId, {
+      turnIsTransient: transient,
+      turn: finished,
+      approvals: [],
+    }, receiptId)
   }
 
   function updateMessage(threadId: string, turnId: string, message: Message, append = false) {
@@ -191,9 +272,13 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
       case 'threadRenamed':
         publishRename(workspace, threadId, event.name)
         break
-      case 'turnUpdated':
-        if (live(threadId).turn?.id === event.turn.id) update(threadId, { ...live(threadId), turn: event.turn.read() })
+      case 'turnUpdated': {
+        const state = live(threadId)
+        if (state.turn?.id === event.turn.id && state.turn.status === 'inProgress') {
+          update(threadId, { ...state, turn: event.turn.read() })
+        }
         break
+      }
       case 'approvalRequested': {
         const state = live(threadId)
         const { approval, itemId, respond } = event
@@ -208,8 +293,7 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
         const state = live(threadId)
         update(threadId, {
           ...state,
-          ...(hasFinishedTransientTurn(state) && { turn: undefined, turnIsTransient: undefined }),
-          pendingTurn: { id: event.turnId, receiptId: starting.get(threadId)?.id },
+          pendingTurn: { id: event.turnId, receiptId: event.receiptId },
         })
         break
       }
@@ -218,33 +302,32 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
           update(threadId, { ...live(threadId), pendingTurn: undefined })
         }
         break
-      case 'turnStarted':
-        receipts.confirmTurn(threadId, event.turn.id, processGeneration)
-        update(threadId, { ...live(threadId), pendingTurn: undefined, turn: event.turn.read(), turnIsTransient: event.turn.transient })
-        break
-      case 'turnCompleted': {
-        receipts.confirmTurn(threadId, event.turn.id, processGeneration)
-        freshThreads.delete(threadId)
-        fileChanges.delete(threadId)
+      case 'turnStarted': {
         const state = live(threadId)
-        const turn = event.turn.read()
-        const previous = state.turn?.id === turn.id ? state.turn : undefined
-        const messages = new Map(previous?.messages.map((message) => [message.id, message]))
-        for (const message of turn.messages) messages.set(message.id, message)
-        for (const approval of state.approvals) approvals.delete(approval.id)
-        update(threadId, {
-          turnIsTransient: event.turn.transient,
-          turn: {
-            ...turn,
-            activity: mergeActivity(previous?.activity, turn.activity),
-            messages: Array.from(messages.values(), (message) =>
-              message.streaming ? { ...message, streaming: false } : message,
-            ),
-          },
-          approvals: [],
-        })
+        const activeId = activeTurnId(state)
+        if (activeId && activeId !== event.turn.id) break
+        const observedId = lastTurnId(state)
+        if (!activeId && observedId && observedId !== event.turn.id && receipts.hasAcceptedTurn(threadId, event.turn.id)) break
+        const receiptId = event.turn.receiptId ?? (state.pendingTurn?.id === event.turn.id ? state.pendingTurn.receiptId : undefined)
+        confirmTurnReceipt(threadId, event.turn.id, receiptId)
+        const previous = state.turn?.id === event.turn.id ? state.turn : undefined
+        if (state.storedTurnId === event.turn.id || (previous && previous.status !== 'inProgress')) {
+          associateTurnReceipt(threadId, state, receiptId)
+          break
+        }
+        const started = event.turn.read()
+        const turn = previous ? {
+          ...previous,
+          startedAt: previous.startedAt ?? started.startedAt,
+          messages: mergeMessages(started.messages, previous.messages),
+          activity: mergeActivity(started.activity, previous.activity),
+        } : started
+        update(threadId, { ...state, pendingTurn: undefined, turn, turnIsTransient: event.turn.transient }, receiptId)
         break
       }
+      case 'turnCompleted':
+        finishTurn(threadId, event.turn.read(), { transient: event.turn.transient, receiptId: event.turn.receiptId })
+        break
       case 'itemStarted':
       case 'itemCompleted': {
         const { itemId, turnId, message, activity, changes } = event
@@ -269,27 +352,52 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     }
   }, () => {
     ++processGeneration
+    freshThreads.clear()
     for (const [threadId, state] of runtimes) {
       const turn = state.turn
-      if (turn?.status !== 'inProgress' && !state.pendingTurn) continue
-      for (const approval of state.approvals) approvals.delete(approval.id)
-      freshThreads.delete(threadId)
-      fileChanges.delete(threadId)
-      update(threadId, {
-        turnIsTransient: state.turnIsTransient,
-        turn: turn?.status === 'inProgress'
-          ? { ...turn, status: 'failed', error: 'Agent process exited', messages: turn.messages.map((message) => ({ ...message, streaming: false })) }
-          : turn,
-        approvals: [],
-      })
+      if (state.pendingTurn) {
+        clearTurnResources(threadId, state)
+        update(threadId, { ...state, pendingTurn: undefined, approvals: [] })
+      } else if (turn?.status === 'inProgress') {
+        finishTurn(threadId, { ...turn, status: 'failed', error: 'Agent process exited' }, {
+          transient: state.turnIsTransient, disconnected: true,
+        })
+      }
     }
   })
+
+  function applyAcceptedTurn(attempt: Pick<UnconfirmedMessage, 'thread' | 'previousTurnId' | 'processGeneration'>, receiptId: string | undefined, turn: Turn | TurnSnapshot, {
+    transient, fresh = false,
+  }: { transient?: true; fresh?: boolean } = {}) {
+    const { thread, previousTurnId } = attempt
+    if (attempt.processGeneration !== processGeneration) return
+    const state = live(thread.id)
+    const currentId = lastTurnId(state)
+    const activeId = activeTurnId(state)
+    if (activeId && activeId !== turn.id) return
+    if (currentId === turn.id) {
+      if ('status' in turn && state.turn?.status === 'inProgress' && turn.status !== 'inProgress') {
+        storeFinishedTurn(thread.id, state, turn, { transient, receiptId })
+      } else {
+        associateTurnReceipt(thread.id, state, receiptId)
+      }
+      return
+    }
+    if (activeId !== turn.id && currentId !== previousTurnId) return
+    const snapshot = 'read' in turn ? turn.read() : turn
+    if (snapshot.status === 'inProgress') {
+      if (fresh) freshThreads.set(thread.id, thread)
+      update(thread.id, { ...state, pendingTurn: undefined, turn: snapshot, turnIsTransient: transient }, receiptId)
+    } else {
+      storeFinishedTurn(thread.id, state, snapshot, { transient, receiptId })
+    }
+  }
 
   function recoverReceipt(workspace: string, threadId: string) {
     const findTurn = backend.findTurnByReceipt
     return receipts.recover(workspace, threadId, processGeneration, findTurn
-      ? (receiptId) => findTurn(threadId, receiptId)
-      : undefined)
+      ? (receiptId, latestOnly) => findTurn(threadId, receiptId, { latestOnly })
+      : undefined, applyAcceptedTurn)
   }
 
   async function startMessage(
@@ -301,10 +409,11 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     if (existingThread) {
       const id = existingThread.id
       if (changing.has(id)) throw new AppError('threadChanging')
-      if (starting.has(id) || live(id).turn?.status === 'inProgress') throw new AppError('replyRunning', 502)
-      starting.set(id, undefined)
+      if (starting.has(id) || activeTurnId(live(id))) throw new AppError('replyRunning', 502)
+      starting.add(id)
       try {
         await recoverReceipt(workspace, id)
+        if (activeTurnId(live(id))) throw new AppError('replyRunning', 502)
         if (receipts.isUnconfirmed(id)) throw new AppError('previousMessageUnconfirmed')
       } catch (error) {
         starting.delete(id)
@@ -328,35 +437,44 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
       if (!existingThread) {
         targetThread.preview = text || files.map((file) => attachmentName(file.name)).join(', ')
         freshThreads.set(targetThread.id, targetThread)
-        starting.set(targetThread.id, undefined)
+        starting.add(targetThread.id)
         managed.set(targetThread.id, workspace)
       }
       const preparedTurn = session.prepareTurn()
       const startTurn = typeof preparedTurn === 'function' ? preparedTurn : await preparedTurn
-      const previousTurnId = live(targetThread.id).turn?.id
-      if (receiptId) starting.set(targetThread.id, { id: receiptId, previousTurnId })
+      const attempt = { thread: targetThread, previousTurnId: lastTurnId(live(targetThread.id)), processGeneration }
+      if (receiptId) receipts.associateThread(workspace, receiptId, targetThread.id)
       let unconfirmed: UnconfirmedMessage | undefined
-      const generation = processGeneration
       turnRequested = true
-      const turnId = await startTurn(prepared, (error) => {
-        if (!unconfirmed || !receipts.rejectUnconfirmed(unconfirmed, error)) return
-        if (!wasManaged && !runtimes.has(targetThread.id) && !starting.has(targetThread.id)) managed.delete(targetThread.id)
-        void discard?.().catch(() => {})
+      const turnId = await startTurn(prepared, (response) => {
+        if (!unconfirmed) return
+        if ('error' in response) {
+          if (!receipts.rejectUnconfirmed(unconfirmed, response.error)) return
+          if (!wasManaged && !runtimes.has(targetThread.id) && !starting.has(targetThread.id)) managed.delete(targetThread.id)
+          void discard?.().catch(() => {})
+          return
+        }
+
+        let turn: Turn
+        try {
+          turn = response.turn.read()
+        } catch {
+          return
+        }
+        if (!turn.id || !receipts.acceptUnconfirmed(unconfirmed, turn.id)) return
+        applyAcceptedTurn(attempt, receiptId, turn, { transient: response.turn.transient, fresh: !existingThread })
       }, receiptId).then((turn) => {
-        const state = live(targetThread.id)
-        const { id } = turn
-        if (state.turn?.id !== id) update(targetThread.id, { ...state, turn: turn.read(), turnIsTransient: turn.transient })
-        return id
+        applyAcceptedTurn(attempt, receiptId, turn, { transient: turn.transient })
+        return turn.id
       }, (error: unknown) => {
         if (error instanceof TurnStartRejected) throw error
         // The backend has settled this request. Keep the delivery outcome without blocking a later send.
         if (error instanceof AppError && error.code === 'messageDeliveryUnknown') throw error
-        const observed = live(targetThread.id).turn
-        if (!observed || observed.id === previousTurnId) {
-          unconfirmed = new UnconfirmedMessage(targetThread, previousTurnId, generation, discard)
-          throw unconfirmed
-        }
-        return observed.id
+        const observed = live(targetThread.id)
+        const observedTurnId = lastTurnId(observed)
+        if (receiptId && observed.turnReceiptId === receiptId && observedTurnId) return observedTurnId
+        unconfirmed = new UnconfirmedMessage(targetThread, attempt.previousTurnId, attempt.processGeneration, discard)
+        throw unconfirmed
       })
       if (existingThread && model && model !== thread.model) thread.reasoningEffort = undefined
       if (existingThread && model) thread.model = model
@@ -375,16 +493,20 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     }
   }
 
-  async function messageReceipt(workspace: string, id: string) {
+  async function messageReceipt(workspace: string, id: string): Promise<MessageReceipt> {
     let accepted
     try {
       accepted = await receipts.read(workspace, id)
     } catch (error) {
       if (!(error instanceof UnconfirmedMessage)) throw error
-      await recoverReceipt(workspace, error.thread.id).catch(() => { throw error })
+      await recoverReceipt(workspace, error.thread.id).catch(() => {})
       accepted = await receipts.read(workspace, id)
     }
-    return { ...accepted, live: live(accepted.thread.id) }
+    if ('status' in accepted) {
+      const { threadId } = accepted
+      return threadId ? { status: 'pending', snapshot: { threadId, live: liveSnapshot(threadId) } } : { status: 'pending' }
+    }
+    return { ...accepted, live: liveSnapshot(accepted.thread.id) }
   }
 
   async function sendMessage(
@@ -394,7 +516,7 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
     const accepted = await (receiptId
       ? receipts.submit(workspace, receiptId, () => startMessage(workspace, threadId, text, files, options, receiptId))
       : startMessage(workspace, threadId, text, files, options))
-    return { ...accepted, live: live(accepted.thread.id) }
+    return { ...accepted, live: liveSnapshot(accepted.thread.id) }
   }
 
   return {
@@ -411,31 +533,50 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
       return { ...page, data }
     },
     async getThreadHistory(workspace: string, threadId: string, cursor?: string): Promise<ThreadHistory> {
-      const fresh = freshThreads.get(threadId)
-      if (fresh?.cwd === workspace && !cursor) {
-        return { thread: fresh, turns: [], nextCursor: null, live: live(threadId), archived: false }
+      const entry = freshThreads.get(threadId)
+      const fresh = !cursor && entry?.cwd === workspace ? entry : undefined
+      const before = live(threadId)
+      const generation = processGeneration
+      if (fresh && (fresh.backend !== 'codex' || before.turn?.status !== 'inProgress')) {
+        return { thread: fresh, turns: [], nextCursor: null, live: liveSnapshot(threadId), archived: false }
       }
 
-      const before = live(threadId)
-      const thread = await backend.readThread(workspace, threadId, { preferCached: Boolean(cursor) })
-      const { data: turns, nextCursor, archived } = await backend.readHistory(workspace, threadId, cursor)
-      const state = live(threadId)
-      // A newer completion may have raced with the history read. Return it until the next read.
-      const snapshot = hasFinishedTransientTurn(before) && before.turn?.id === state.turn?.id
-        ? { ...state, turn: undefined, turnIsTransient: undefined, turnReceiptId: undefined }
+      const thread = fresh ?? await backend.readThread(workspace, threadId, { preferCached: Boolean(cursor) })
+      const history = await backend.readHistory(workspace, threadId, cursor).catch((error: unknown) => {
+        if (fresh && error instanceof AppError && error.code === 'threadNotFound') return undefined
+        throw error
+      })
+      if (!history) return { thread, turns: [], nextCursor: null, live: liveSnapshot(threadId), archived: false }
+      const { data: turns, nextCursor, archived, replays } = history
+      if (thread.backend === 'codex' && generation === processGeneration) {
+        const state = live(threadId)
+        const trackedId = activeTurnId(state) ?? (state.turn && disconnectedTurns.has(state.turn) ? state.turn.id : undefined)
+        const finished = turns.find(({ id, status }) => id === trackedId &&
+          (status === 'completed' || status === 'failed' || status === 'interrupted'))
+        if (finished) finishTurn(threadId, finished)
+      }
+      const state = liveSnapshot(threadId)
+      const providerReplays = generation === processGeneration ? replays?.map((replay) => {
+        if (!replay.complete || state.turn?.id !== replay.turnId) return replay
+        const replayed = turns.find(({ id }) => id === replay.rowId)
+        return replayed && canUseReplayedTurn(state.turn, replayed) ? replay : { ...replay, complete: false }
+      }) : undefined
+      const currentReplay = providerReplays?.find(({ turnId }) => turnId === state.turn?.id)
+      const snapshot = generation === processGeneration
+        ? rememberStoredTurn(threadId, state, turns, currentReplay?.complete ? currentReplay.turnId : undefined)
         : state
-      return { thread, turns, nextCursor, live: snapshot, archived }
+      const visibleTurns = currentReplay && !currentReplay.complete ? turns.filter(({ id }) => id !== currentReplay.rowId) : turns
+      return { thread, turns: visibleTurns, nextCursor, live: snapshot, archived, replays: providerReplays }
     },
     sendMessage,
     messageReceipt,
-    async interruptThread(workspace: string, threadId: string) {
+    async interruptThread(workspace: string, threadId: string, expectedTurnId: string) {
       if (managed.get(threadId) !== workspace) return
-      function currentTurnId() {
-        const { pendingTurn, turn } = live(threadId)
-        return pendingTurn?.id ?? (turn?.status === 'inProgress' ? turn.id : undefined)
-      }
+      const currentTurnId = () => activeTurnId(live(threadId))
       const id = currentTurnId()
-      if (id) await backend.interruptTurn(threadId, id, () => currentTurnId() === id)
+      if (id && id === expectedTurnId) {
+        await backend.interruptTurn(threadId, id, () => currentTurnId() === id)
+      }
     },
     async renameThread(workspace: string, threadId: string, name: string) {
       await backend.readThread(workspace, threadId)
@@ -444,7 +585,7 @@ export function createThreadService(backend: ThreadBackend, attachments: Attachm
       return publishRename(workspace, threadId, name)
     },
     async changeThread(workspace: string, threadId: string, action: ThreadAction) {
-      if (starting.has(threadId) || live(threadId).turn?.status === 'inProgress') throw new AppError('replyRunning')
+      if (starting.has(threadId) || activeTurnId(live(threadId))) throw new AppError('replyRunning')
       if (changing.has(threadId)) throw new AppError('threadChanging')
       changing.add(threadId)
       try {

@@ -7,7 +7,7 @@ import { CodexRequestError } from '#/server/threads/codex-client.ts'
 import type { Codex } from '#/server/threads/codex-client.ts'
 import { messagePreview, readAttachmentText } from '#/server/threads/message-attachments.ts'
 import type { TextElement } from '#/server/threads/message-attachments.ts'
-import { TurnStartRejected } from '#/server/threads/thread-backend.ts'
+import { threadHistoryPageSize, TurnStartRejected } from '#/server/threads/thread-backend.ts'
 import type { StartTurn, ThreadBackend, TurnSnapshot } from '#/server/threads/thread-backend.ts'
 
 type CodexThread = Omit<Thread, 'backend' | 'canOpen'>
@@ -82,6 +82,9 @@ function chatTurn(turn: CodexTurn): Turn {
 function turnSnapshot(response: { turn: CodexTurn }): TurnSnapshot {
   return {
     get id() { return response.turn.id },
+    get receiptId() {
+      return response.turn.items?.find((item) => item.type === 'userMessage')?.clientId ?? undefined
+    },
     read: () => chatTurn(response.turn),
   }
 }
@@ -119,9 +122,9 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
     }
   }
 
-  function readTurns(threadId: string, cursor?: string) {
+  function readTurns(threadId: string, cursor: string | undefined, limit: number) {
     return codex.request<Page<CodexTurn>>('thread/turns/list', {
-      threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit: 25,
+      threadId, cursor, itemsView: 'full', sortDirection: 'desc', limit,
     })
   }
 
@@ -267,11 +270,11 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
       if (thread.cwd !== workspace) throw new AppError('wrongWorkspace', 502)
       return threadSummary(thread, uploadDir)
     },
-    async findTurnByReceipt(threadId, receiptId) {
+    async findTurnByReceipt(threadId, receiptId, { latestOnly }) {
       let cursor: string | undefined
       const cursors = new Set<string>()
       do {
-        const page: Page<CodexTurn> | undefined = await readTurns(threadId, cursor).catch((error: unknown) => {
+        const page: Page<CodexTurn> | undefined = await readTurns(threadId, cursor, 25).catch((error: unknown) => {
           if (isMissingThread(error)) return undefined
           throw error
         })
@@ -279,17 +282,23 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
         for (const turn of page.data) {
           for (const item of turn.items) {
             if (item.type !== 'userMessage') continue
-            if (item.clientId === receiptId) return turn.id
+            if (item.clientId === receiptId) return chatTurn(turn)
           }
         }
-        cursor = page.nextCursor ?? undefined
+        cursor = latestOnly ? undefined : page.nextCursor ?? undefined
         if (cursor && cursors.has(cursor)) throw new Error('Codex returned a repeated turn cursor')
         if (cursor) cursors.add(cursor)
       } while (cursor)
       return null
     },
     async readHistory(workspace, threadId, cursor) {
-      const [page, archived] = await Promise.all([readTurns(threadId, cursor), isArchived(workspace, threadId)])
+      const [page, archived] = await Promise.all([
+        readTurns(threadId, cursor, threadHistoryPageSize).catch((error: unknown) => {
+          if (isMissingThread(error)) throw new AppError('threadNotFound', 404)
+          throw error
+        }),
+        isArchived(workspace, threadId),
+      ])
       return { data: page.data.map(chatTurn), nextCursor: page.nextCursor, archived }
     },
     async openThread(workspace, { model, effort, approvalPolicy = 'on-request', sandbox }, existing) {
@@ -326,7 +335,7 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
       function startTurnWithPolicy(
         sandboxPolicy?: { type: 'dangerFullAccess' } | Awaited<ReturnType<typeof workspaceSandboxPolicy>>,
       ): StartTurn {
-        return (message, onLateRejection, receiptId) => codex.request<{ turn: CodexTurn }>('turn/start', {
+        return (message, onLateResponse, receiptId) => codex.request<{ turn: CodexTurn }>('turn/start', {
           threadId: thread.id,
           ...(receiptId && { clientUserMessageId: receiptId }),
           input: [
@@ -337,7 +346,10 @@ export function createCodexBackend(codex: Pick<Codex, 'request' | 'listeners' | 
           effort: effort ?? inheritedEffort,
           approvalPolicy: permissions.approvalPolicy,
           sandboxPolicy,
-        }, onLateRejection).then(
+        }, (response) => {
+          if ('error' in response) onLateResponse(response)
+          else onLateResponse({ turn: turnSnapshot(response.result) })
+        }).then(
           turnSnapshot,
           (error: unknown) => {
             if (error instanceof CodexRequestError) throw new TurnStartRejected(error)

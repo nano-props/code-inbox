@@ -91,7 +91,9 @@ export function threadRoutes(
     return c.json(await threadService.messageReceipt(requestWorkspace(c).path, id))
   })
   routes.post('/threads/:threadId/interrupt', async (c) => {
-    await threadService.interruptThread(requestWorkspace(c).path, c.req.param('threadId'))
+    const { turnId } = await c.req.json().catch(() => null) ?? {}
+    if (typeof turnId !== 'string' || !turnId) throw new AppError('invalidMessage')
+    await threadService.interruptThread(requestWorkspace(c).path, c.req.param('threadId'), turnId)
     return c.json({ ok: true })
   })
   routes.post('/threads/:threadId/name', async (c) => {

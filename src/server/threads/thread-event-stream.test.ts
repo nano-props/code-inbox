@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import { threadEventStream } from '#/server/threads/thread-event-stream.ts'
 import type { PendingThreadEvent } from '#/server/threads/thread-service.ts'
 
@@ -61,5 +61,24 @@ test('a waiting reader receives each queued frame once', async () => {
     expect(decoder.decode((await archived).value)).toStartWith('data: {"type":"threadPlacementChanged"')
   } finally {
     await reader.cancel()
+  }
+})
+
+test('idle streams send a heartbeat event and stop the interval on cancellation', async () => {
+  jest.useFakeTimers()
+  const isValid = jest.fn(() => true)
+  const reader = threadEventStream({ subscribe: () => () => {}, live: () => ({ approvals: [], revision: 0 }) },
+    '/workspace', new AbortController().signal, isValid).getReader()
+  try {
+    await reader.read()
+    const heartbeat = reader.read()
+    jest.advanceTimersByTime(15_000)
+    expect(new TextDecoder().decode((await heartbeat).value)).toBe('event: heartbeat\ndata: keepalive\n\n')
+    await reader.cancel()
+    jest.advanceTimersByTime(15_000)
+    expect(isValid).toHaveBeenCalledTimes(1)
+  } finally {
+    await reader.cancel()
+    jest.useRealTimers()
   }
 })

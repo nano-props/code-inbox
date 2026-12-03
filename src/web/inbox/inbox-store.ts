@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
-import type { ApprovalMode, GenerationOptions, LiveThread, Message, SendOptions, Thread, ThreadAction, ThreadMutation, ThreadEvent } from '#/shared/threads.ts'
-import { hasFinishedTransientTurn } from '#/shared/threads.ts'
+import type { ApprovalMode, GenerationOptions, LiveThread, Message, MessageReceipt, MessageResult, SendOptions, Thread, ThreadAction, ThreadHistory, ThreadMutation, ThreadEvent, Turn } from '#/shared/threads.ts'
+import { activeTurnId, canUseReplayedTurn, hasFinishedTransientTurn } from '#/shared/threads.ts'
 import { backendIds, isBackendId } from '#/shared/backends.ts'
 import type { BackendAvailability, BackendId, ThreadScope } from '#/shared/backends.ts'
 import type { Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/workspaces.ts'
@@ -26,16 +26,16 @@ interface Draft {
   text: string
   files: File[]
   generation?: GenerationOptions
-  receipt?: { id: string; text: string; files: File[] }
 }
 
 interface Submission {
   version: number
   streamGeneration: number
   message: Message
-  generation?: GenerationOptions
-  accepted?: Awaited<ReturnType<typeof api.sendMessage>>
-  pendingThreadId?: string
+  draft: Draft
+  phase: 'sending' | 'checking' | 'unconfirmed' | 'missing' | 'unverifiable'
+  accepted?: MessageResult
+  draftTurn?: { threadId: string; streamGeneration: number; revision: number; turnId?: string }
 }
 
 interface ApprovalDecision {
@@ -63,6 +63,7 @@ const defaultGeneration: Readonly<GenerationOptions> = {}
 const emptyLive: LiveThread = { approvals: [], revision: 0 }
 const eventRetryDelay = 3_000
 const eventConnectTimeout = 5_000
+const eventIdleTimeout = 45_000
 const stableEventConnection = 15_000
 
 function newMessageReceipt() {
@@ -74,6 +75,15 @@ const byId = <T extends { id: string }>(entries: T[]) => [
 ]
 
 const isUserMessage = (message: Message) => message.role === 'user' && Boolean(message.text || message.attachments?.length)
+
+function withHistoryInput(turn: Turn, stored?: Turn) {
+  const input = turn.messages.some(isUserMessage) ? undefined : stored?.messages.filter(isUserMessage)
+  return input?.length ? { ...turn, messages: [...input, ...turn.messages] } : turn
+}
+
+type HistoryPreview = { turn: Turn; tailId: string | null } & (
+  { kind: 'evicted' } | { kind: 'completed'; nextTurnId?: string; replayId?: string }
+)
 
 export const useInbox = defineStore('inbox', () => {
   const workspaces = ref<Workspace[]>([])
@@ -124,9 +134,12 @@ export const useInbox = defineStore('inbox', () => {
   const submissions = shallowReactive(new Map<string, Submission>())
   const submission = computed(() => submissions.get(currentDraftKey.value))
   const acceptedMessages = shallowReactive(new Map<string, { message: Message; turnId: string }>())
-  const draftSending = computed(() => Boolean(submission.value))
+  const deliveryPhase = computed(() => submission.value?.phase)
+  const draftSending = computed(() => deliveryPhase.value === 'sending' || deliveryPhase.value === 'checking')
+  const canCheckDelivery = computed(() => connection.value === 'online' && !showArchived.value
+    && Boolean(submission.value && !draftSending.value))
   const draftGeneration = computed({
-    get: () => (draftSending.value ? submission.value?.generation : currentDraft.value.generation) ?? defaultGeneration,
+    get: () => (deliveryPhase.value === 'sending' ? submission.value?.draft.generation : currentDraft.value.generation) ?? defaultGeneration,
     set: (generation: GenerationOptions) => {
       if (draftSending.value || active.value || loadingThreadHistory.value) return
       saveDraft(currentDraftKey.value, { ...currentDraft.value, generation })
@@ -154,34 +167,68 @@ export const useInbox = defineStore('inbox', () => {
   const threadPlacements = new Map<string, Extract<ThreadMutation, { type: 'threadPlacementChanged' }>>()
   let lifecycle = 0
   let streamGeneration = 0
-  let evictedLive: LiveThread | undefined
+  const historyPreview = shallowRef<HistoryPreview>()
+  const pendingHistoryTurn = computed(() => historyPreview.value?.kind === 'evicted' ? historyPreview.value.turn : undefined)
 
-  const active = computed(() => Boolean(submission.value?.pendingThreadId || live.value.pendingTurn || live.value.turn?.status === 'inProgress'))
+  const stopTarget = computed(() => {
+    const threadId = selectedThreadId.value
+    if (threadId) {
+      const turnId = activeTurnId(live.value)
+      if (turnId) return { threadId, turnId }
+    } else {
+      const turn = submission.value?.draftTurn
+      if (turn?.turnId) return { threadId: turn.threadId, turnId: turn.turnId }
+    }
+  })
+  const active = computed(() => Boolean(stopTarget.value))
+  const canKeepDraft = computed(() => !showArchived.value && !active.value
+    && (deliveryPhase.value === 'missing' || deliveryPhase.value === 'unverifiable'))
+  const canResend = computed(() => canKeepDraft.value && canCheckDelivery.value && !awaitingLiveSync.value && !pendingHistoryTurn.value)
   const canSend = computed(() => Boolean(
     connection.value === 'online' && activeWorkspaceId.value && hasActiveBackend.value && !showArchived.value
-    && !submission.value && !active.value && !awaitingLiveSync.value
+    && !submission.value && !active.value && !awaitingLiveSync.value && !pendingHistoryTurn.value
     && (!selectedThreadId.value || threadHistoryPhase.value === 'ready')
     && (draft.value.trim() || draftFiles.value.length),
   ))
   const allTurns = computed(() => {
-    const turn = live.value.turn
-    if (!turn) return turns.value
+    const turn = live.value.turn ?? pendingHistoryTurn.value
+    // A historical in-progress row can outlive the app-server process that ran it.
+    const historyTurns = turns.value.map((entry) => entry.status === 'inProgress' && entry.id !== turn?.id
+      ? { ...entry, status: 'recorded' as const }
+      : entry)
+    const preview = historyPreview.value
+    if (preview?.kind === 'completed') {
+      const index = turns.value.findIndex(({ id }) => id === preview.turn.id || id === preview.replayId)
+      const stored = turns.value[index]
+      if (stored && (stored.id === preview.replayId || stored.status === 'inProgress')) {
+        historyTurns[index] = withHistoryInput(preview.turn, stored)
+      }
+      if (!stored) {
+        // A different history window does not establish where this reply belongs.
+        const next = turns.value.findIndex(({ id }) => id === preview.nextTurnId)
+        const tailId = turns.value.at(-1)?.id ?? null
+        if (next !== -1) historyTurns.splice(next, 0, preview.turn)
+        else if (preview.tailId === tailId || (preview.nextTurnId && preview.nextTurnId === live.value.turn?.id)) {
+          historyTurns.push(preview.turn)
+        }
+      }
+    }
+    if (!turn) return historyTurns
     const stored = turns.value.find((entry) => entry.id === turn.id)
-    const storedInput = turn.messages.some(isUserMessage)
-      ? undefined
-      : stored?.messages.filter(isUserMessage)
-    const current = storedInput?.length ? { ...turn, messages: [...storedInput, ...turn.messages] } : turn
-    return byId([...turns.value, current])
+    if (stored && stored.status !== 'inProgress') return historyTurns
+    const visible = !live.value.turn && turn.status === 'inProgress' ? { ...turn, status: 'recorded' as const } : turn
+    return byId([...historyTurns, withHistoryInput(visible, stored)])
   })
   const acceptedMessage = computed(() => acceptedMessages.get(currentDraftKey.value))
   const acceptedTurn = computed(() => allTurns.value.find((turn) => turn.id === acceptedMessage.value?.turnId))
-  const hasStoredInput = computed(() => acceptedTurn.value?.messages.some(isUserMessage))
-  watch([acceptedMessage, hasStoredInput], ([, stored]) => {
-    if (stored) acceptedMessages.delete(currentDraftKey.value)
+  const inputResolved = computed(() => acceptedTurn.value?.messages.some(isUserMessage)
+    || turns.value.some((turn) => turn.id === acceptedMessage.value?.turnId && turn.status !== 'inProgress'))
+  watch([acceptedMessage, inputResolved], ([, resolved]) => {
+    if (resolved) acceptedMessages.delete(currentDraftKey.value)
   })
   const outgoingMessage = computed(() => {
     const attempt = submission.value
-    if (attempt && (selectedThreadId.value || attempt.version === navigation.value || router?.currentRoute.value.name === 'draft')) {
+    if (attempt?.phase === 'sending' && (selectedThreadId.value || attempt.version === navigation.value || router?.currentRoute.value.name === 'draft')) {
       if (!attempt.accepted || !selectedThreadId.value) {
         const observed = live.value.turnReceiptId === attempt.message.id ? live.value.turn : undefined
         const turn = observed && allTurns.value.find((turn) => turn.id === observed.id)
@@ -190,7 +237,7 @@ export const useInbox = defineStore('inbox', () => {
       }
     }
     const accepted = acceptedMessage.value
-    if (accepted && !hasStoredInput.value) {
+    if (accepted && !inputResolved.value) {
       return { message: accepted.message, turnId: acceptedTurn.value?.id, sending: false }
     }
   })
@@ -216,25 +263,72 @@ export const useInbox = defineStore('inbox', () => {
     else drafts.delete(key)
   }
 
-  function acceptLive(state: LiveThread, { rememberPrevious = true, fromSync = false } = {}) {
-    if (state.revision < live.value.revision && !(fromSync && awaitingLiveSync.value)) return
-    if (alreadyReplaced(state)) return
-    const previous = live.value.turn
-    if (rememberPrevious && previous && previous.status !== 'inProgress' && state.turn && previous.id !== state.turn.id
-      && !live.value.turnIsTransient) {
-      history.value = { ...history.value, turns: byId([...turns.value, previous]) }
+  function updateDraftTurn(threadId: string, state: LiveThread) {
+    const key = draftKey(activeWorkspaceId.value, activeBackend.value, null)
+    const attempt = submissions.get(key)
+    if (!attempt || attempt.accepted) return
+
+    const previous = attempt.draftTurn
+    const sameThread = previous?.threadId === threadId
+    if (sameThread && previous.streamGeneration === streamGeneration && state.revision < previous.revision) return
+    const receiptId = state.pendingTurn ? state.pendingTurn.receiptId : state.turnReceiptId
+    const matchesReceipt = receiptId === attempt.message.id
+    if (!sameThread && !matchesReceipt) return
+
+    const turnId = matchesReceipt ? activeTurnId(state) : undefined
+    submissions.set(key, { ...attempt, draftTurn: { threadId, streamGeneration, revision: state.revision, turnId } })
+  }
+
+  function acceptLive(
+    threadId: string, state: LiveThread, source: 'event' | 'history' | 'receipt',
+    tailId = turns.value.at(-1)?.id ?? null, matchingReceiptId?: string,
+  ) {
+    if (threadId !== selectedThreadId.value) {
+      updateDraftTurn(threadId, state)
+      return false
     }
-    live.value = state
+    const current = live.value
+    if (state.revision < current.revision && !(source !== 'receipt' && awaitingLiveSync.value)) {
+      // History can resolve the display fallback without rolling back the runtime revision.
+      const waiting = pendingHistoryTurn.value
+      if (source !== 'history' || !waiting) return false
+      if ((state.turn || state.pendingTurn) && !turns.value.some(({ id, status }) => id === waiting.id && status !== 'inProgress')) return false
+      state = current
+    }
+    if (current.storedTurnId && state.turn?.id === current.storedTurnId) return false
+    const matchesSubmission = matchingReceiptId !== undefined && state.turnReceiptId === matchingReceiptId
+    if (source === 'history' && state.turn?.unlinkedPreview && state.turn.id !== current.turn?.id && !matchesSubmission) {
+      // Opening the thread again uses the agent's history without restoring an old preview.
+      state = { ...state, turn: undefined, turnIsTransient: undefined, turnReceiptId: undefined }
+    }
+    updateDraftTurn(threadId, state)
+
+    const previous = current.turn ?? pendingHistoryTurn.value
+    if (source === 'event' && !state.turn && !state.pendingTurn) {
+      if (current.turn) historyPreview.value = { kind: 'evicted', turn: current.turn, tailId }
+    } else if (previous?.unlinkedPreview && previous.id !== state.turn?.id) {
+      historyPreview.value = undefined
+    } else if (previous && previous.status !== 'inProgress' && previous.id !== state.turn?.id && previous.id !== state.storedTurnId) {
+      const stored = turns.value.find(({ id }) => id === previous.id)
+      historyPreview.value = !stored || stored.status === 'inProgress'
+        ? {
+            kind: 'completed', turn: withHistoryInput(previous, stored), nextTurnId: state.turn?.id,
+            tailId: historyPreview.value?.kind === 'evicted' ? historyPreview.value.tailId : tailId,
+          }
+        : undefined
+    } else if (pendingHistoryTurn.value) {
+      historyPreview.value = undefined
+    }
+    const turn = state.turn
+    const stored = turn && turns.value.some((entry) => entry.id === turn.id && entry.status !== 'inProgress')
+    live.value = stored ? { ...state, turn: undefined, turnIsTransient: undefined, storedTurnId: turn.id } : state
     for (const [key, decision] of approvalDecisions) {
       if (decision.threadKey === currentDraftKey.value && !state.approvals.some(({ id }) => id === decision.approvalId)) {
         approvalDecisions.delete(key)
       }
     }
-    if (fromSync) awaitingLiveSync.value = undefined
-  }
-
-  function alreadyReplaced(state: LiveThread) {
-    return hasFinishedTransientTurn(state) && state.revision === live.value.revision && !live.value.turn
+    if (source !== 'receipt') awaitingLiveSync.value = undefined
+    return true
   }
 
   function withThreadName(thread: Thread, since: number) {
@@ -323,7 +417,10 @@ export const useInbox = defineStore('inbox', () => {
     const seed = id && !showArchived.value && attempt?.version === navigation.value && attempt.accepted?.thread.id === id
       ? attempt.accepted
       : undefined
-    const seedLive = attempt?.streamGeneration === streamGeneration ? seed?.live : undefined
+    const draftTurn = attempt?.draftTurn
+    const newerSnapshot = draftTurn?.threadId === id && draftTurn.streamGeneration === streamGeneration &&
+      seed && draftTurn.revision > seed.live.revision
+    const seedLive = attempt?.streamGeneration === streamGeneration && !newerSnapshot ? seed?.live : undefined
     ++navigation.value
     cancelHistoryRead()
     selectedThreadId.value = id
@@ -331,7 +428,7 @@ export const useInbox = defineStore('inbox', () => {
     if (selectedThread.value) storeSelectedThread(activeWorkspaceId.value, activeBackend.value, listView.value, selectedThread.value.id)
     live.value = seedLive ?? emptyLive
     awaitingLiveSync.value = undefined
-    evictedLive = undefined
+    historyPreview.value = undefined
     history.value = { turns: [], nextCursor: null }
     error.value = null
     threadHistoryError.value = null
@@ -574,6 +671,7 @@ export const useInbox = defineStore('inbox', () => {
         turns: byId([...earlier.turns.toReversed(), ...turns.value]),
         nextCursor: earlier.nextCursor,
       }
+      reconcileHistoryPreview(earlier.replays)
     } catch (cause) {
       if (version === navigation.value) error.value = asError(cause)
     } finally {
@@ -598,54 +696,102 @@ export const useInbox = defineStore('inbox', () => {
     saveDraft(currentDraftKey.value, { ...currentDraft.value, files: draftFiles.value.filter((_, position) => position !== index) })
   }
 
-  async function sendMessage() {
-    if (!canSend.value) return
-    const original = currentDraft.value
+  function sendMessage() {
+    if (canSend.value) return postDraft(currentDraft.value, newMessageReceipt())
+  }
+
+  function sendOriginalAgain() {
+    const attempt = submission.value
+    if (canResend.value && attempt) {
+      return postDraft(attempt.draft, attempt.phase === 'missing' ? attempt.message.id : newMessageReceipt())
+    }
+  }
+
+  function keepDraft() {
+    if (canKeepDraft.value) submissions.delete(currentDraftKey.value)
+  }
+
+  function postDraft(original: Draft, receiptId: string) {
     const key = currentDraftKey.value
-    const text = original.text.trim()
-    const files = original.files
-    const id = selectedThreadId.value
     const scope = threadScope.value
-    const { workspaceId, backend } = scope
-    const previousReceipt = original.receipt
-    const retry = previousReceipt?.text === text && previousReceipt.files === files
-    const receipt = retry ? previousReceipt.id : newMessageReceipt()
-    const mode = backend === 'codex' ? workspacePreferences.syncApprovalMode(workspaceId, reportBlockedApprovalMode) : 'on-request'
+    const threadId = selectedThreadId.value
+    const text = original.text.trim()
+    const mode = scope.backend === 'codex'
+      ? workspacePreferences.syncApprovalMode(scope.workspaceId, reportBlockedApprovalMode) : 'on-request'
     const options: SendOptions = {
       ...original.generation,
       approvalPolicy: mode === 'full-access' ? 'never' : mode,
       ...(mode === 'full-access' && { sandbox: 'danger-full-access' }),
     }
-    const run = lifecycle
     const attempt: Submission = {
       version: navigation.value, streamGeneration,
-      message: { id: receipt, role: 'user', text, attachments: files.map((file) => attachmentName(file.name)) },
-      generation: original.generation,
+      message: { id: receiptId, role: 'user', text, attachments: original.files.map((file) => attachmentName(file.name)) },
+      draft: original,
+      phase: 'sending',
+    }
+    if (drafts.get(key) === original) drafts.delete(key)
+    return trackDelivery(key, scope, threadId, attempt,
+      () => api.sendMessage(scope, text, threadId ?? undefined, original.files, options, receiptId))
+  }
+
+  function checkDelivery() {
+    if (canCheckDelivery.value) return checkReceipt(threadScope.value, selectedThreadId.value, navigation.value)
+  }
+
+  function checkReceipt(scope: ThreadScope, threadId: string | null, version = threadId ? navigation.value : undefined) {
+    const key = draftKey(scope.workspaceId, scope.backend, threadId)
+    const previous = submissions.get(key)
+    if (!previous || previous.phase === 'sending' || previous.phase === 'checking') return
+    // A background draft lookup belongs to the navigation that started the send.
+    const attempt: Submission = { ...previous, phase: 'checking', version: version ?? previous.version, streamGeneration }
+    return trackDelivery(key, scope, threadId, attempt, () => api.messageReceipt(scope, attempt.message.id))
+  }
+
+  async function trackDelivery(
+    key: string, scope: ThreadScope, threadId: string | null, attempt: Submission, request: () => Promise<MessageReceipt>,
+  ) {
+    const run = lifecycle
+    const { workspaceId, backend } = scope
+    const current = () => {
+      const record = submissions.get(key)
+      if (run === lifecycle && record?.message.id === attempt.message.id) return record
     }
     submissions.set(key, attempt)
-    drafts.delete(key)
-    error.value = null
+    if (key === currentDraftKey.value) error.value = null
     try {
-      const result = await (retry
-        ? api.messageReceipt(scope, receipt)
-        : api.sendMessage(scope, text, id ?? undefined, files, options, receipt))
-      if (run !== lifecycle || submissions.get(key)?.message.id !== receipt) return
-      const { turnId } = result
-      if (backend === 'codex') {
-        acceptedMessages.set(draftKey(workspaceId, backend, result.thread.id), { message: attempt.message, turnId })
+      const result = await request()
+      const record = current()
+      if (!record) return
+      const currentScope = workspaceId === activeWorkspaceId.value && backend === activeBackend.value
+      const applyReceiptLive = (id: string, snapshot: LiveThread) => {
+        if (currentScope && attempt.streamGeneration === streamGeneration &&
+          (id !== selectedThreadId.value || attempt.version === navigation.value)) {
+          acceptLive(id, snapshot, 'receipt')
+        }
       }
-      submissions.set(key, { ...attempt, accepted: result })
-      if (
-        !id &&
-        workspaceId === activeWorkspaceId.value && backend === activeBackend.value &&
-        !showArchived.value &&
-        !threads.value.some((thread) => thread.id === result.thread.id)
-      ) {
+      if ('status' in result) {
+        submissions.set(key, { ...record, phase: 'unconfirmed' })
+        if (result.snapshot) applyReceiptLive(result.snapshot.threadId, result.snapshot.live)
+        return
+      }
+
+      if (drafts.get(key) === attempt.draft) drafts.delete(key)
+      if (backend === 'codex' && (result.live.turn?.id !== result.turnId || !result.live.turn.messages.some(isUserMessage))) {
+        acceptedMessages.set(draftKey(workspaceId, backend, result.thread.id), { message: attempt.message, turnId: result.turnId })
+      }
+      applyReceiptLive(result.thread.id, result.live)
+      submissions.set(key, { ...(current() ?? record), accepted: result })
+      let refreshList = currentScope && connection.value !== 'online'
+      if (!threadId && currentScope && !showArchived.value && !threads.value.some((thread) => thread.id === result.thread.id)) {
+        if (listJob) {
+          cancelListReads()
+          refreshList = true
+        }
         threads.value = [withThreadName(result.thread, 0), ...threads.value]
       }
-      if (workspaceId === activeWorkspaceId.value && backend === activeBackend.value && connection.value !== 'online') void refreshThreadList()
-      if (attempt.version === navigation.value) {
-        if (!id) {
+      if (refreshList) void refreshThreadList()
+      if (key === currentDraftKey.value && attempt.version === navigation.value) {
+        if (!threadId) {
           await goTo(workspaceId, { threadId: result.thread.id, list: 'active' }, { replace: true, backend })
         } else {
           if (selectedThread.value) {
@@ -654,26 +800,54 @@ export const useInbox = defineStore('inbox', () => {
               model: result.thread.model, modelProvider: result.thread.modelProvider, reasoningEffort: result.thread.reasoningEffort,
             }
           }
-          if (attempt.streamGeneration === streamGeneration) acceptLive(result.live)
           void refreshThreadHistory()
         }
       }
     } catch (cause) {
-      if (run === lifecycle && submissions.get(key)?.message.id === receipt) {
-        const failure = asError(cause)
-        const unknown = failure instanceof AppError && failure.code === 'messageDeliveryUnknown'
-        const draftReceipt = unknown ? { id: receipt, text, files } : retry ? undefined : previousReceipt
-        saveDraft(key, { ...original, receipt: draftReceipt })
-        if (currentDraftKey.value === key) error.value = failure
+      const record = current()
+      if (!record) return
+      if (attempt.phase === 'sending' && !drafts.has(key)) saveDraft(key, attempt.draft)
+      const failure = asError(cause)
+      if (failure instanceof AppError && failure.code === 'messageDeliveryUnknown') {
+        submissions.set(key, { ...record, phase: 'unconfirmed' })
+      } else if (failure instanceof AppError && ['messageReceiptMissing', 'messageReceiptUnverifiable'].includes(failure.code)) {
+        const phase = failure.code === 'messageReceiptMissing' ? 'missing' : 'unverifiable'
+        const draftTurn = record.draftTurn?.streamGeneration === attempt.streamGeneration ? record.draftTurn : undefined
+        submissions.set(key, { ...record, phase, draftTurn })
+      } else if (key === currentDraftKey.value) {
+        error.value = failure
       }
     } finally {
-      if (run === lifecycle && submissions.get(key)?.message.id === receipt) submissions.delete(key)
+      const record = current()
+      if (record?.phase === attempt.phase) {
+        submissions.delete(key)
+      } else if (record?.phase === 'unconfirmed' && attempt.streamGeneration !== streamGeneration &&
+        workspaceId === activeWorkspaceId.value && backend === activeBackend.value && connection.value === 'online') {
+        void checkReceipt(scope, threadId)
+      }
     }
   }
 
   function cancelHistoryRead() {
     historyRead?.abort()
     historyRead = undefined
+  }
+
+  function reconcileHistoryPreview(replays?: ThreadHistory['replays']) {
+    const preview = historyPreview.value
+    if (preview?.kind !== 'completed') return
+    const replay = replays?.find(({ turnId }) => turnId === preview.turn.id)
+    if (replay) {
+      const stored = turns.value.find(({ id }) => id === replay.rowId)
+      historyPreview.value = replay.complete && stored && canUseReplayedTurn(preview.turn, stored)
+        ? undefined : { ...preview, replayId: replay.rowId }
+    } else if (turns.value.some(({ id, status }) => id === preview.turn.id && status !== 'inProgress')) {
+      historyPreview.value = undefined
+    } else if (preview.replayId) {
+      // ACP can keep the same replay ID when more of the answer becomes available.
+      const stored = turns.value.find(({ id }) => id === preview.replayId)
+      if (stored && canUseReplayedTurn(preview.turn, stored)) historyPreview.value = undefined
+    }
   }
 
   async function refreshThreadHistory() {
@@ -686,7 +860,9 @@ export const useInbox = defineStore('inbox', () => {
     historyRead = read
     const { signal } = read
     const revision = live.value.revision
-    const replacingTransient = hasFinishedTransientTurn(live.value)
+    const replayingTurnId = hasFinishedTransientTurn(live.value) ? live.value.turn?.id : undefined
+    const submitting = submission.value
+    const receiptAtStart = submitting?.version === navigation.value ? submitting.message.id : undefined
     const metadataAtStart = metadataRevision
     if (threadHistoryPhase.value === 'error') threadHistoryPhase.value = 'loading'
     threadHistoryError.value = null
@@ -706,20 +882,24 @@ export const useInbox = defineStore('inbox', () => {
         return
       }
       if (!selectedThread.value) storeSelectedThread(workspaceId, backend, listView.value, id)
-      const snapshot = evictedLive && !result.live.turn && result.live.revision < evictedLive.revision
-        ? evictedLive : result.live
-      evictedLive = undefined
+      const snapshot = result.live
+      const tailId = turns.value.at(-1)?.id ?? null
       history.value = mergeLatest(
         history.value,
         { turns: result.turns.toReversed(), nextCursor: result.nextCursor },
-        !awaitingLiveSync.value && (live.value.revision > revision || live.value.revision > snapshot.revision),
+        !awaitingLiveSync.value && !pendingHistoryTurn.value
+          && (live.value.revision > revision || live.value.revision > snapshot.revision),
       )
       selectedThread.value = withThreadName(result.thread, metadataAtStart)
-      const liveAfterReplay = replacingTransient && !awaitingLiveSync.value && !snapshot.turn && snapshot.revision < revision
-        ? { ...snapshot, revision } : snapshot
-      acceptLive(liveAfterReplay, { rememberPrevious: false, fromSync: true })
+      // The send may have settled while this read was in flight.
+      const currentSubmission = submission.value
+      const receiptId = !currentSubmission ? receiptAtStart
+        : currentSubmission.version === navigation.value ? currentSubmission.message.id : undefined
+      acceptLive(id, snapshot, 'history', tailId, receiptId)
+      reconcileHistoryPreview(result.replays)
       threadHistoryPhase.value = 'ready'
-      if (hasFinishedTransientTurn(live.value) && live.value.revision === snapshot.revision) void refreshThreadHistory()
+      if (hasFinishedTransientTurn(live.value) && live.value.turn?.id !== replayingTurnId
+        && live.value.revision === snapshot.revision) void refreshThreadHistory()
     } catch (cause) {
       if (signal.aborted) return
       if (hasFinishedTransientTurn(live.value)) {
@@ -734,7 +914,7 @@ export const useInbox = defineStore('inbox', () => {
       if (loadingThreadHistory.value) {
         threadHistoryPhase.value = 'error'
         threadHistoryError.value = asError(cause)
-      } else if (evictedLive || awaitingLiveSync.value) {
+      } else if (pendingHistoryTurn.value || awaitingLiveSync.value) {
         threadHistoryError.value = asError(cause)
       } else {
         error.value = asError(cause)
@@ -743,28 +923,16 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function applyLiveSnapshot(threadId: string, snapshot: LiveThread) {
-    const draft = draftKey(activeWorkspaceId.value, activeBackend.value, null)
-    const attempt = submissions.get(draft)
-    if (attempt && !attempt.accepted) {
-      if (snapshot.pendingTurn?.receiptId === attempt.message.id) {
-        submissions.set(draft, { ...attempt, pendingThreadId: threadId })
-      } else if (attempt.pendingThreadId === threadId) {
-        submissions.set(draft, { ...attempt, pendingThreadId: undefined })
-      }
-    }
-    const latestRevision = Math.max(live.value.revision, evictedLive?.revision ?? 0)
-    if (threadId !== selectedThreadId.value || (!awaitingLiveSync.value && snapshot.revision < latestRevision) || alreadyReplaced(snapshot)) return
+    const { turn: previous, storedTurnId } = live.value
+    if (!acceptLive(threadId, snapshot, 'event')) return
 
-    const previous = live.value.turn
-    const finished = hasFinishedTransientTurn(snapshot)
-      && (previous?.id !== snapshot.turn?.id || previous?.status === 'inProgress')
-    // Keep the visible turn until history supplies its replacement.
-    evictedLive = !snapshot.turn && !snapshot.pendingTurn && previous ? snapshot : undefined
-    if (!evictedLive) {
-      acceptLive(snapshot, { fromSync: true })
-      if (!loadingThreadHistory.value && threadHistoryPhase.value === 'ready') threadHistoryError.value = null
-    }
-    if (finished || (!snapshot.turn && !snapshot.pendingTurn) || (previous?.status === 'inProgress' && previous.id !== snapshot.turn?.id)) {
+    if (!pendingHistoryTurn.value && !loadingThreadHistory.value && threadHistoryPhase.value === 'ready') threadHistoryError.value = null
+    const finished = snapshot.turn && snapshot.turn.status !== 'inProgress'
+      && (previous?.id !== snapshot.turn.id || previous.status === 'inProgress')
+    const changedTurn = previous && previous.id !== snapshot.turn?.id
+    const needsHistory = !snapshot.turn && !snapshot.pendingTurn
+      && (!snapshot.storedTurnId || snapshot.storedTurnId !== storedTurnId)
+    if (finished || changedTurn || needsHistory) {
       void refreshThreadHistory()
     }
   }
@@ -782,7 +950,8 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function reconnectEvents() {
-    if (connection.value !== 'offline' || !activeWorkspaceId.value || !hasActiveBackend.value) return
+    if ((connection.value !== 'offline' && connection.value !== 'online') || !activeWorkspaceId.value || !hasActiveBackend.value) return
+    closeActiveEventStream?.()
     openEventStream(threadScope.value, 'reconnecting')
   }
 
@@ -791,12 +960,18 @@ export const useInbox = defineStore('inbox', () => {
     eventRetry = undefined
     connection.value = phase
     const stream = api.subscribeToThreadEvents(scope)
-    const eventConnectTimer = setTimeout(fail, eventConnectTimeout)
+    let eventDeadline = setTimeout(fail, eventConnectTimeout)
     let openedAt: number | undefined
+
+    function markEventActivity() {
+      if (closeActiveEventStream !== close) return
+      clearTimeout(eventDeadline)
+      eventDeadline = setTimeout(fail, eventIdleTimeout)
+    }
 
     function close() {
       closeActiveEventStream = undefined
-      clearTimeout(eventConnectTimer)
+      clearTimeout(eventDeadline)
       stream.close()
     }
 
@@ -814,22 +989,25 @@ export const useInbox = defineStore('inbox', () => {
     closeActiveEventStream = close
     stream.onopen = () => {
       if (closeActiveEventStream !== close) return
-      clearTimeout(eventConnectTimer)
+      markEventActivity()
       openedAt = Date.now()
       cancelEventCatalogRead()
       ++streamGeneration
       awaitingLiveSync.value = selectedThreadId.value ? (phase === 'reconnecting' ? 'recovery' : 'initial') : undefined
-      evictedLive = undefined
       resetThreadMutations()
       connection.value = 'online'
       // HTTP may have reached an earlier server before this subscription opened.
       cancelListReads()
       void refreshThreadList()
       void refreshThreadHistory()
+      void checkReceipt(scope, null)
+      if (selectedThreadId.value) void checkReceipt(scope, selectedThreadId.value)
     }
     stream.onerror = fail
+    stream.addEventListener('heartbeat', markEventActivity)
     stream.onmessage = (event) => {
       if (closeActiveEventStream !== close) return
+      markEventActivity()
       const update = JSON.parse(event.data) as ThreadEvent
       switch (update.type) {
         case 'live':
@@ -925,6 +1103,7 @@ export const useInbox = defineStore('inbox', () => {
     const key = draftKey(workspaceId, backend, id)
     drafts.delete(key)
     acceptedMessages.delete(key)
+    submissions.delete(key)
   }
 
   async function act(action: () => Promise<unknown>) {
@@ -1020,7 +1199,7 @@ export const useInbox = defineStore('inbox', () => {
     history.value = { turns: [], nextCursor: null }
     live.value = emptyLive
     awaitingLiveSync.value = undefined
-    evictedLive = undefined
+    historyPreview.value = undefined
     loadedLists.clear()
     drafts.clear()
     acceptedMessages.clear()
@@ -1069,8 +1248,8 @@ export const useInbox = defineStore('inbox', () => {
   }
 
   function interruptThread() {
-    const id = selectedThreadId.value ?? submission.value?.pendingThreadId
-    if (id) return act(() => api.interruptThread(threadScope.value, id))
+    const target = stopTarget.value
+    if (target) return act(() => api.interruptThread(threadScope.value, target.threadId, target.turnId))
   }
 
   function approvalDecision(approvalId: string) {
@@ -1146,6 +1325,14 @@ export const useInbox = defineStore('inbox', () => {
     attachFiles,
     removeAttachment,
     canSend,
+    deliveryPhase,
+    canCheckDelivery,
+    canResend,
+    canKeepDraft,
+    checkDelivery,
+    sendOriginalAgain,
+    keepDraft,
+    canStop: computed(() => Boolean(stopTarget.value)),
     navigation,
     connection,
     reconnectEvents,

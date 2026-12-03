@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { ActivityItem } from '#/shared/threads.ts'
 import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
 import { CodexRequestError } from '#/server/threads/codex-client.ts'
-import type { Codex } from '#/server/threads/codex-client.ts'
+import type { Codex, CodexResponse } from '#/server/threads/codex-client.ts'
 import { createCodexBackend } from '#/server/threads/codex-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import type { PendingThreadEvent } from '#/server/threads/thread-service.ts'
@@ -24,15 +24,16 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
   let turnError: Error | undefined
   let turnStarted: (() => void) | undefined
   let interrupt: (() => void) | undefined
-  let readHistory: ((cursor: unknown) => { data: object[]; nextCursor: string | null }) | undefined
+  type HistoryPage = { data: object[]; nextCursor: string | null }
+  let readHistory: ((cursor: unknown) => HistoryPage | Promise<HistoryPage>) | undefined
   const disconnectListeners = new Set<() => void>()
-  let lateRejection: ((error: CodexRequestError) => void) | undefined
+  let lateResponse: ((response: CodexResponse<unknown>) => void) | undefined
   let sandbox = { type: 'workspaceWrite' }
   const backend = createCodexBackend({
     listeners,
     disconnectListeners,
     reply(packet) { replies.push(packet) },
-    async request<T>(method: string, params: object, onLateRejection?: (error: CodexRequestError) => void) {
+    async request<T>(method: string, params: object, onLateResponse?: (response: CodexResponse<T>) => void) {
       requests.push({ method, params })
       if (method === 'config/read') {
         return {
@@ -68,7 +69,7 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
         return { thread: { ...thread, id, model: 'first', modelProvider: 'custom', reasoningEffort: 'medium' }, sandbox } as T
       }
       if (method === 'thread/turns/list') {
-        return (readHistory?.('cursor' in params ? params.cursor : undefined)
+        return await (readHistory?.('cursor' in params ? params.cursor : undefined)
           ?? { data: [{ ...turn, status: 'completed' }], nextCursor: null }) as T
       }
       if (method === 'thread/list') {
@@ -82,7 +83,7 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
         return {} as T
       }
       if (method === 'turn/start') {
-        lateRejection = onLateRejection
+        lateResponse = (response) => onLateResponse?.(response as CodexResponse<T>)
         turnStarted?.()
         if (turnError) throw turnError
         if ('sandboxPolicy' in params && params.sandboxPolicy) sandbox = params.sandboxPolicy as typeof sandbox
@@ -104,7 +105,7 @@ async function setup({ readThreadId, turnResponse = { turn } }: { readThreadId?:
     setHistory: (read: typeof readHistory) => { readHistory = read },
     disconnect() { for (const listener of disconnectListeners) listener() },
     failTurn: (error: Error | undefined) => { turnError = error },
-    rejectLate: (error: CodexRequestError) => lateRejection?.(error),
+    respondLate: (response: CodexResponse<unknown>) => lateResponse?.(response),
     onTurnStart: (notify: () => void) => { turnStarted = notify },
     onInterrupt: (notify: () => void) => { interrupt = notify },
     expectUnmanaged(threadId: string) {
@@ -137,7 +138,7 @@ test('history and archive lookups use the requested ID when thread/read returns 
   expect(result.thread.id).toBe(thread.id)
   expect(requests).toEqual([
     { method: 'thread/read', params: { threadId: 'THREAD' } },
-    { method: 'thread/turns/list', params: { threadId: 'THREAD', cursor: 'older', itemsView: 'full', sortDirection: 'desc', limit: 25 } },
+    { method: 'thread/turns/list', params: { threadId: 'THREAD', cursor: 'older', itemsView: 'full', sortDirection: 'desc', limit: 10 } },
     { method: 'thread/list', params: { cwd: thread.cwd, includedThreadIds: ['THREAD'], modelProviders: [], archived: true, limit: 1 } },
   ])
 })
@@ -260,7 +261,9 @@ test('an immediate Codex interrupt retries only while the same turn is running',
   onInterrupt(() => {
     if (++attempts === 1) throw new CodexRequestError('no active turn to interrupt')
   })
-  await threadService.interruptThread(thread.cwd, thread.id)
+  await threadService.interruptThread(thread.cwd, thread.id, 'previous-turn')
+  expect(attempts).toBe(0)
+  await threadService.interruptThread(thread.cwd, thread.id, turn.id)
   expect(requests.filter(({ method }) => method === 'turn/interrupt')).toEqual([
     { method: 'turn/interrupt', params: { threadId: thread.id, turnId: turn.id } },
     { method: 'turn/interrupt', params: { threadId: thread.id, turnId: turn.id } },
@@ -271,7 +274,7 @@ test('an immediate Codex interrupt retries only while the same turn is running',
     emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
     throw new CodexRequestError('no active turn to interrupt')
   })
-  await threadService.interruptThread(thread.cwd, thread.id)
+  await threadService.interruptThread(thread.cwd, thread.id, turn.id)
   expect(attempts).toBe(3)
   expect(threadService.live(thread.id).turn?.status).toBe('completed')
 })
@@ -371,7 +374,11 @@ test('a message receipt recovers a turn announced before a lost response and ded
   const { threadService, requestMethods, failTurn, onTurnStart, emit } = await setup()
   failTurn(new Error('No RPC response'))
   onTurnStart(() => emit({
-    method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } },
+    method: 'turn/completed', params: {
+      threadId: thread.id, turn: {
+        ...turn, status: 'completed', items: [{ type: 'userMessage', clientId: 'first-receipt' }],
+      },
+    },
   }))
   const args = [thread.cwd, undefined, 'sample', [], {}, 'first-receipt'] as const
   const [first, duplicate] = await Promise.all([threadService.sendMessage(...args), threadService.sendMessage(...args)])
@@ -383,9 +390,8 @@ test('a message receipt recovers a turn announced before a lost response and ded
   expect(requestMethods()).toEqual(['thread/start', 'turn/start'])
   emit({ method: 'turn/started', params: { threadId: thread.id, turn: { ...turn, id: 'another-turn' } } })
   const receipt = await threadService.messageReceipt(thread.cwd, 'first-receipt')
-  expect(receipt.turnId).toBe(turn.id)
-  expect(receipt.live.turn?.id).toBe('another-turn')
-  expect(receipt.live.turnReceiptId).toBeUndefined()
+  expect(receipt).toMatchObject({ turnId: turn.id, live: { turn: { id: 'another-turn' } } })
+  expect('live' in receipt && receipt.live.turnReceiptId).toBeUndefined()
 })
 
 test('an unreadable turn snapshot keeps its parsing error in the message receipt', async () => {
@@ -403,24 +409,351 @@ test('a live turn already received through notifications supplies the initial sn
 })
 
 test('checking an unconfirmed or missing receipt never starts another turn', async () => {
-  const { threadService, requestMethods, failTurn, emit } = await setup()
+  const { threadService, requestMethods, failTurn, emit, respondLate, setHistory } = await setup()
   failTurn(new Error('No RPC response'))
+  setHistory((cursor) => cursor === 'older'
+    ? { data: [{ ...turn, items: [{ type: 'userMessage', clientId: 'uncertain' }] }], nextCursor: null }
+    : { data: [], nextCursor: 'older' })
   await expect(threadService.sendMessage(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
     code: 'messageDeliveryUnknown',
   })
-  for (const id of ['uncertain', 'missing']) {
-    await expect(threadService.messageReceipt(thread.cwd, id)).rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
-  }
+  await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  await expect(threadService.messageReceipt(thread.cwd, 'missing')).rejects.toMatchObject({ code: 'messageReceiptMissing' })
   await expect(threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'second')).rejects.toMatchObject({
     code: 'previousMessageUnconfirmed',
   })
-  expect(requestMethods()).toEqual(['thread/start', 'turn/start', 'thread/read'])
+  expect(requestMethods()).toEqual(['thread/start', 'turn/start', 'thread/turns/list', 'thread/read', 'thread/turns/list'])
   emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
-  expect(await threadService.messageReceipt(thread.cwd, 'uncertain')).toMatchObject({ turnId: turn.id, live: { turn: { id: turn.id } } })
+  await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  expect(threadService.live(thread.id).turnReceiptId).toBeUndefined()
+  respondLate({ result: { turn } })
+  expect(await threadService.messageReceipt(thread.cwd, 'uncertain')).toMatchObject({
+    turnId: turn.id, live: { turnReceiptId: 'uncertain', turn: { id: turn.id } },
+  })
+  const replay: PendingThreadEvent[] = []
+  const unsubscribe = threadService.subscribe(thread.cwd, (event) => replay.push(event))
+  expect(replay).toEqual([{ type: 'live', threadId: thread.id, revision: threadService.live(thread.id).revision }])
+  unsubscribe()
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
   failTurn(undefined)
   await threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'third')
   expect(requestMethods().slice(-3)).toEqual(['thread/read', 'thread/resume', 'turn/start'])
+})
+
+test('an older completion can neither confirm nor replace a newer uncertain send', async () => {
+  const { threadService, emit, failTurn, onTurnStart } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'first', [], {}, 'first-receipt')
+  const first = { ...turn, status: 'completed', items: [{ type: 'userMessage', clientId: 'first-receipt' }] }
+  const recent = { ...turn, id: 'recent' }
+  const stale = { method: 'turn/completed', params: { threadId: thread.id, turn: first } }
+  emit(stale)
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn: recent } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...recent, status: 'completed' } } })
+  const before = threadService.live(thread.id)
+
+  failTurn(new Error('No RPC response'))
+  onTurnStart(() => emit(stale))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'third', [], {}, 'third-receipt'))
+    .rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  emit(stale)
+  expect(threadService.live(thread.id)).toBe(before)
+  await expect(threadService.messageReceipt(thread.cwd, 'third-receipt')).rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  await expect(threadService.messageReceipt(thread.cwd, 'first-receipt')).resolves.toMatchObject({ turnId: first.id })
+
+  emit({ method: 'turn/completed', params: {
+    threadId: thread.id,
+    turn: { id: 'third', status: 'completed', items: [{ type: 'userMessage', clientId: 'third-receipt' }] },
+  } })
+  await expect(threadService.messageReceipt(thread.cwd, 'third-receipt')).resolves.toMatchObject({
+    turnId: 'third', live: { turnReceiptId: 'third-receipt', turn: { id: 'third' } },
+  })
+})
+
+test.each([false, true])('a late exact receipt confirms a finished turn without reopening it (history read: %s)', async (readHistory) => {
+  const { threadService, failTurn, emit, setHistory } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, undefined, 'original', [], {}, 'original'))
+    .rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  const completed = { ...turn, status: 'completed' }
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  if (readHistory) {
+    setHistory(() => ({ data: [completed], nextCursor: null }))
+    await threadService.getThreadHistory(thread.cwd, thread.id)
+  }
+  setHistory(() => { throw new Error('History is temporarily unavailable') })
+
+  emit({ method: 'turn/started', params: {
+    threadId: thread.id, turn: { ...turn, items: [{ type: 'userMessage', clientId: 'original' }] },
+  } })
+  const live = threadService.live(thread.id)
+  await expect(threadService.messageReceipt(thread.cwd, 'original')).resolves.toMatchObject({
+    turnId: turn.id, live: { turnReceiptId: 'original' },
+  })
+  if (readHistory) {
+    expect(live.storedTurnId).toBe(turn.id)
+    expect(live.turn).toBeUndefined()
+  } else {
+    expect(live.turn).toMatchObject({ id: turn.id, status: 'completed' })
+  }
+})
+
+test('an acknowledgment from an exited agent cannot recreate a running turn', async () => {
+  const { threadService, onTurnStart, disconnect } = await setup()
+  onTurnStart(disconnect)
+
+  await expect(threadService.sendMessage(thread.cwd, undefined, 'first', [], {}, 'first')).resolves.toMatchObject({ turnId: turn.id })
+  expect(threadService.live(thread.id).turn).toBeUndefined()
+  expect((await threadService.listThreads(thread.cwd, undefined)).data).toEqual([])
+})
+
+test('a late exact start tracks a new turn after the previous turn was stored', async () => {
+  const { threadService, failTurn, emit, setHistory } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'first', [], {}, 'first')
+  const completed = { ...turn, status: 'completed' }
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  setHistory(() => ({ data: [completed], nextCursor: null }))
+  expect((await threadService.getThreadHistory(thread.cwd, thread.id)).live.storedTurnId).toBe(turn.id)
+
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'second', [], {}, 'second'))
+    .rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  emit({ method: 'turn/started', params: {
+    threadId: thread.id,
+    turn: { ...turn, id: 'next', items: [{ type: 'userMessage', clientId: 'second' }] },
+  } })
+
+  await expect(threadService.messageReceipt(thread.cwd, 'second')).resolves.toMatchObject({
+    turnId: 'next', live: { turnReceiptId: 'second', turn: { id: 'next', status: 'inProgress' } },
+  })
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'third', [], {}, 'third'))
+    .rejects.toMatchObject({ code: 'replyRunning' })
+})
+
+test.each(['history', 'late response'])('Codex applies a completed follow-up recovered from %s', async (source) => {
+  const { threadService, emit, setHistory, failTurn, respondLate } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'first', [], {}, 'first')
+  const first = { ...turn, status: 'completed' }
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: first } })
+  setHistory(() => ({ data: [first], nextCursor: null }))
+  expect((await threadService.getThreadHistory(thread.cwd, thread.id)).live.storedTurnId).toBe(first.id)
+
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'second', [], {}, 'second'))
+    .rejects.toMatchObject({ code: 'messageDeliveryUnknown' })
+  const second = { id: 'second-turn', status: 'completed', items: [
+    { id: 'input', type: 'userMessage', clientId: 'second' },
+    { id: 'reply', type: 'agentMessage', text: 'Finished reply' },
+  ] }
+  if (source === 'history') setHistory(() => ({ data: [second, first], nextCursor: null }))
+  else respondLate({ result: { turn: second } })
+
+  await expect(threadService.messageReceipt(thread.cwd, 'second')).resolves.toMatchObject({
+    turnId: second.id, live: { turnReceiptId: 'second', turn: {
+      id: second.id, status: 'completed', messages: expect.arrayContaining([{ id: 'reply', role: 'assistant', text: 'Finished reply' }]),
+    } },
+  })
+})
+
+test('Codex confirms an exact history match without restarting and keeps a running match stoppable', async () => {
+  const { threadService, requestMethods, failTurn, setHistory } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'uncertain')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  setHistory(() => ({
+    data: [
+      { ...turn, id: 'different', items: [{ type: 'userMessage', clientId: 'different-receipt' }] },
+      { ...turn, items: [{ type: 'userMessage', clientId: 'uncertain' }] },
+    ],
+    nextCursor: null,
+  }))
+  failTurn(undefined)
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'follow-up', [], {}, 'early')).rejects.toMatchObject({
+    code: 'replyRunning',
+  })
+  expect(requestMethods().filter((method) => method === 'turn/start')).toHaveLength(1)
+  await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).resolves.toMatchObject({
+    turnId: turn.id, live: { turnReceiptId: 'uncertain', turn: { id: turn.id, status: 'inProgress' } },
+  })
+  await threadService.interruptThread(thread.cwd, thread.id, turn.id)
+  expect(requestMethods().at(-1)).toBe('turn/interrupt')
+  setHistory(() => ({
+    data: [{ ...turn, status: 'completed', items: [{ type: 'userMessage', clientId: 'uncertain' }] }], nextCursor: null,
+  }))
+  expect(await threadService.getThreadHistory(thread.cwd, thread.id)).toMatchObject({
+    turns: [{ id: turn.id, status: 'completed' }], live: { storedTurnId: turn.id },
+  })
+  await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).resolves.toMatchObject({
+    live: { storedTurnId: turn.id, turnReceiptId: 'uncertain' },
+  })
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'follow-up', [], {}, 'next')).resolves.toMatchObject({
+    turnId: turn.id,
+  })
+})
+
+test('fresh Codex threads reconcile an exact terminal turn once its native history is available', async () => {
+  const { threadService, setHistory } = await setup()
+  const sent = await threadService.sendMessage(thread.cwd, undefined, 'first message', [], {}, 'first')
+  setHistory(() => { throw new CodexRequestError('thread not loaded: ' + thread.id) })
+  expect(await threadService.getThreadHistory(thread.cwd, sent.thread.id)).toMatchObject({
+    turns: [], live: { turn: { id: sent.turnId, status: 'inProgress' } },
+  })
+
+  setHistory(() => ({
+    data: [
+      { ...turn, id: 'unrelated', status: 'completed' },
+      { ...turn, status: 'inProgress' },
+    ],
+    nextCursor: null,
+  }))
+  expect((await threadService.getThreadHistory(thread.cwd, sent.thread.id)).live.turn?.status).toBe('inProgress')
+
+  setHistory(() => ({ data: [{ ...turn, status: 'interrupted' }], nextCursor: null }))
+  expect(await threadService.getThreadHistory(thread.cwd, sent.thread.id)).toMatchObject({
+    turns: [{ id: sent.turnId, status: 'interrupted' }],
+    live: { turnReceiptId: 'first', storedTurnId: sent.turnId },
+  })
+})
+
+test('a late Codex start preserves messages recovered from history', async () => {
+  const { threadService, emit, failTurn, setHistory } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'original')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  setHistory(() => ({
+    data: [{ ...turn, items: [
+      { type: 'userMessage', id: 'input', clientId: 'original' },
+      { type: 'agentMessage', id: 'output', text: 'Recovered prefix' },
+    ] }],
+    nextCursor: null,
+  }))
+  await threadService.messageReceipt(thread.cwd, 'original')
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  emit({ method: 'item/agentMessage/delta', params: {
+    threadId: thread.id, turnId: turn.id, itemId: 'output', delta: ' and suffix',
+  } })
+  expect(threadService.live(thread.id).turn?.messages).toMatchObject([
+    { id: 'input' }, { id: 'output', text: 'Recovered prefix and suffix' },
+  ])
+})
+
+test('history and late notifications for a previous turn preserve a newer turn and its approval', async () => {
+  const { threadService, emit, setHistory } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'original')
+  const completed = { ...turn, status: 'completed' }
+  const later = { ...turn, id: 'later' }
+  const reading = Promise.withResolvers<void>()
+  const page = Promise.withResolvers<{ data: object[]; nextCursor: null }>()
+  setHistory(() => {
+    reading.resolve()
+    return page.promise
+  })
+  const request = threadService.getThreadHistory(thread.cwd, thread.id)
+  await reading.promise
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn: later } })
+  emit({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: thread.id, itemId: 'command' } })
+  const live = threadService.live(thread.id)
+
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  page.resolve({ data: [completed], nextCursor: null })
+  expect((await request).live).toBe(live)
+  expect(live.turn?.id).toBe(later.id)
+  expect(live.approvals).toHaveLength(1)
+
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...later, status: 'completed' } } })
+  const latest = threadService.live(thread.id)
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  expect(threadService.live(thread.id)).toBe(latest)
+})
+
+test('a history read started before completion preserves the terminal notification', async () => {
+  const { threadService, emit, setHistory } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'original')
+  const reading = Promise.withResolvers<void>()
+  const page = Promise.withResolvers<{ data: object[]; nextCursor: null }>()
+  setHistory(() => {
+    reading.resolve()
+    return page.promise
+  })
+
+  const request = threadService.getThreadHistory(thread.cwd, thread.id)
+  await reading.promise
+  emit({ method: 'turn/completed', params: {
+    threadId: thread.id, turn: {
+      ...turn, status: 'completed', items: [{ type: 'agentMessage', id: 'output', text: 'Final reply' }],
+    },
+  } })
+  const completed = threadService.live(thread.id)
+  page.resolve({ data: [turn], nextCursor: null })
+  expect((await request).live).toBe(completed)
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  expect(threadService.live(thread.id)).toBe(completed)
+  expect(completed.turn).toMatchObject({ status: 'completed', messages: [{ id: 'output', text: 'Final reply' }] })
+})
+
+test('only native history for the same turn can replace a failure caused by disconnect', async () => {
+  const { threadService, disconnect, setHistory } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'original')
+  disconnect()
+  const failed = threadService.live(thread.id)
+  expect(failed.turn).toMatchObject({ id: turn.id, status: 'failed', error: 'Agent process exited' })
+
+  const finished = {
+    ...turn, status: 'completed', items: [{ type: 'agentMessage', id: 'output', text: 'Final reply' }],
+  }
+  setHistory(() => ({ data: [{ ...finished, id: 'unrelated' }, turn], nextCursor: null }))
+  expect((await threadService.getThreadHistory(thread.cwd, thread.id)).live).toBe(failed)
+
+  setHistory(() => ({ data: [finished], nextCursor: null }))
+  const { live, turns } = await threadService.getThreadHistory(thread.cwd, thread.id)
+  expect(turns[0]).toMatchObject({ id: turn.id, status: 'completed', messages: [{ id: 'output', text: 'Final reply' }] })
+  expect(turns[0]?.error).toBeUndefined()
+  expect(live.turn).toBeUndefined()
+  await expect(threadService.messageReceipt(thread.cwd, 'original')).resolves.toMatchObject({
+    live: { turnReceiptId: 'original', storedTurnId: turn.id },
+  })
+})
+
+test('Codex history releases the completed runtime body and late notifications keep it released', async () => {
+  const { threadService, emit, setHistory } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'original')
+  const prefix = { type: 'agentMessage', id: 'output', text: 'Prefix' }
+  const completed = { ...turn, status: 'completed', items: [prefix] }
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  setHistory(() => ({ data: [], nextCursor: null }))
+  const pending = await threadService.getThreadHistory(thread.cwd, thread.id)
+  expect(pending.live.turn?.messages[0]?.text).toBe(prefix.text)
+
+  setHistory(() => ({ data: [{ ...completed, items: [{ ...prefix, text: 'Prefix and final answer' }] }], nextCursor: null }))
+  const history = await threadService.getThreadHistory(thread.cwd, thread.id)
+  expect(history.turns[0]?.messages[0]?.text).toBe('Prefix and final answer')
+  expect(history.live).toMatchObject({ storedTurnId: turn.id, turnReceiptId: 'original' })
+  expect(history.live.turn).toBeUndefined()
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: completed } })
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  expect(threadService.live(thread.id)).toBe(history.live)
+})
+
+test('concurrent receipt reads confirm a completed Codex turn from history with one lookup', async () => {
+  const { threadService, requestMethods, failTurn, setHistory } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'original', [], {}, 'uncertain')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  setHistory(() => ({
+    data: [{ ...turn, status: 'completed', items: [{ type: 'userMessage', clientId: 'uncertain' }] }], nextCursor: null,
+  }))
+  const [first, second] = await Promise.all([
+    threadService.messageReceipt(thread.cwd, 'uncertain'),
+    threadService.messageReceipt(thread.cwd, 'uncertain'),
+  ])
+  expect(first).toMatchObject({ turnId: turn.id, live: { turn: { status: 'completed' } } })
+  expect(second).toEqual(first)
+  expect(requestMethods().filter((method) => method === 'thread/turns/list')).toHaveLength(1)
 })
 
 test('Codex reconciles an interrupted submission against the native client message ID after restart', async () => {
@@ -438,7 +771,10 @@ test('Codex reconciles an interrupted submission against the native client messa
     data: [{ ...turn, id: 'other-turn', items: [{ type: 'userMessage', clientId: 'other' }] }], nextCursor: 'older',
   })
   expect(await threadService.messageReceipt(thread.cwd, 'receipt')).toMatchObject({ turnId: 'persisted-turn' })
-  expect(requests.slice(-2).map(({ method }) => method)).toEqual(['thread/turns/list', 'thread/turns/list'])
+  expect(requests.slice(-2)).toMatchObject([
+    { method: 'thread/turns/list', params: { limit: 25 } },
+    { method: 'thread/turns/list', params: { limit: 25, cursor: 'older' } },
+  ])
 })
 
 test('Codex releases an unrecorded submission and its attachment quota after restart', async () => {
@@ -456,16 +792,48 @@ test('Codex releases an unrecorded submission and its attachment quota after res
 })
 
 test('a late Codex rejection resolves the receipt and releases the thread', async () => {
-  const { threadService, failTurn, rejectLate, expectUnmanaged } = await setup()
+  const { threadService, failTurn, respondLate, expectUnmanaged } = await setup()
   failTurn(new Error('No RPC response'))
   await expect(threadService.sendMessage(thread.cwd, undefined, 'sample', [], {}, 'uncertain')).rejects.toMatchObject({
     code: 'messageDeliveryUnknown',
   })
-  rejectLate(new CodexRequestError('Rejected after the deadline'))
+  respondLate({ error: new CodexRequestError('Rejected after the deadline') })
   await expect(threadService.messageReceipt(thread.cwd, 'uncertain')).rejects.toThrow('Rejected after the deadline')
   expectUnmanaged(thread.id)
   failTurn(undefined)
   expect((await threadService.sendMessage(thread.cwd, thread.id, 'another message', [], {}, 'new')).live.turn?.id).toBe(turn.id)
+})
+
+test('a late Codex success confirms the original receipt without regressing a completed turn', async () => {
+  const { threadService, failTurn, respondLate, emit } = await setup()
+  failTurn(new Error('No RPC response'))
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'first', [], {}, 'original')).rejects.toMatchObject({
+    code: 'messageDeliveryUnknown',
+  })
+  respondLate({ result: { turn } })
+  const result = await threadService.messageReceipt(thread.cwd, 'original')
+  expect(result).toMatchObject({ turnId: turn.id, live: { turnReceiptId: 'original', turn: { status: 'inProgress' } } })
+
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { ...turn, status: 'completed' } } })
+  const completed = threadService.live(thread.id)
+  emit({ method: 'turn/started', params: { threadId: thread.id, turn } })
+  expect(threadService.live(thread.id)).toBe(completed)
+  failTurn(undefined)
+  await expect(threadService.sendMessage(thread.cwd, thread.id, 'next', [], {}, 'next')).resolves.toMatchObject({ turnId: turn.id })
+})
+
+test('a running turn keeps its receipt while old completed receipts are evicted', async () => {
+  const { threadService, emit } = await setup()
+  await threadService.sendMessage(thread.cwd, thread.id, 'running', [], {}, 'running-receipt')
+  for (let index = 0; index < 258; index++) {
+    const threadId = 'finished-' + index
+    await threadService.sendMessage(thread.cwd, threadId, 'finished', [], {}, threadId)
+    emit({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } })
+  }
+  await expect(threadService.messageReceipt(thread.cwd, 'finished-0')).rejects.toMatchObject({ code: 'messageReceiptMissing' })
+  await expect(threadService.messageReceipt(thread.cwd, 'running-receipt')).resolves.toMatchObject({
+    turnId: turn.id, live: { turnReceiptId: 'running-receipt' },
+  })
 })
 
 test('progress streams official summary parts and tool status into the finished turn', async () => {

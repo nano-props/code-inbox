@@ -27,7 +27,7 @@ function history(first: number, last: number, nextCursor: string | null, live: L
 }
 
 function mockEventSource() {
-  return {
+  return Object.assign(new EventTarget(), {
     CLOSED: 2,
     readyState: 0,
     onopen: () => {}, onerror: () => {}, onmessage: (_event: MessageEvent<string>) => {},
@@ -35,7 +35,7 @@ function mockEventSource() {
     publish(event: ThreadEvent) {
       this.onmessage(new MessageEvent('message', { data: JSON.stringify(event) }))
     },
-  }
+  })
 }
 
 async function openInbox(
@@ -840,6 +840,39 @@ test('manual reconnect replaces the queued retry and allows only one attempt in 
   }
 })
 
+test('heartbeats keep the stream open and silence triggers a resync', async () => {
+  jest.useFakeTimers()
+  try {
+    let snapshot: LiveThread = { revision: 1, approvals: [], turn: turn(1, 'inProgress') }
+    const { store, stream, streams } = await openConnectedInbox(async () => history(1, 0, null, snapshot))
+    expect(store.active).toBe(true)
+    jest.advanceTimersByTime(30_000)
+    stream.dispatchEvent(new Event('heartbeat'))
+    jest.advanceTimersByTime(30_000)
+    expect(store.connection).toBe('online')
+    jest.advanceTimersByTime(15_000)
+    expect(stream.readyState).toBe(stream.CLOSED)
+    expect(store.connection).toBe('offline')
+    jest.advanceTimersByTime(3_000)
+    expect(streams).toHaveLength(2)
+    snapshot = { revision: 2, approvals: [], turn: turn(1) }
+    streams[1]!.onopen()
+    await Promise.resolve()
+    expect(store.active).toBe(false)
+  } finally {
+    inbox?.stop()
+    jest.useRealTimers()
+  }
+})
+
+test('manual reconnect can replace a stream still marked online', async () => {
+  const { store, stream, streams } = await openConnectedInbox(async () => history(1, 0, null))
+  store.reconnectEvents()
+  expect(stream.readyState).toBe(stream.CLOSED)
+  expect(store.connection).toBe('reconnecting')
+  expect(streams).toHaveLength(2)
+})
+
 test('a slow workspace check survives stream replacement and cancels retries for a removed workspace', async () => {
   jest.useFakeTimers()
   try {
@@ -984,7 +1017,7 @@ test('an older history response cannot overwrite a newer stream snapshot', async
   expect(store.active).toBe(false)
 })
 
-test('an evicted completion in the event stream reloads the stored turn', async () => {
+test.each([undefined, turn(1, 'inProgress')])('an evicted completion reloads the stored turn (older live turn: %p)', async (olderTurn) => {
   const reloaded = Promise.withResolvers<ThreadHistory>()
   const { store, stream } = await openInbox(async () =>
     history(1, 0, null, { revision: 1, approvals: [], turn: turn(1, 'inProgress') }),
@@ -992,11 +1025,15 @@ test('an evicted completion in the event stream reloads the stored turn', async 
   expect(store.active).toBe(true)
   api.getThreadHistory = () => reloaded.promise
   stream.publish({ type: 'live', threadId: thread.id, live: { revision: 2, approvals: [] } })
-  expect(store.live.turn?.id).toBe('1')
+  expect(store.live.revision).toBe(2)
+  expect(store.live.turn).toBeUndefined()
+  expect(store.active).toBe(false)
+  expect(store.allTurns).toEqual([turn(1, 'recorded')])
   expect(store.loadingThreadHistory).toBe(false)
-  reloaded.resolve(history(1, 1, null))
+  reloaded.resolve(history(1, 1, null, { revision: 1, approvals: [], turn: olderTurn }))
   await Bun.sleep(0)
   expect(store.active).toBe(false)
+  expect(store.live.revision).toBe(2)
   expect(store.allTurns.map(({ id, status }) => ({ id, status }))).toEqual([{ id: '1', status: 'completed' }])
 })
 
@@ -1019,6 +1056,29 @@ test('reconnect preserves the visible reply while accepting a restarted server r
   expect(store.allTurns[0]?.messages).toEqual([reply])
 })
 
+test('only the new reply is running when provider history still marks the pre-restart reply in progress', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+  const partial = { id: 'partial', role: 'assistant', text: 'Reply before restart' } as const
+  const previous = { ...turn(1, 'inProgress'), messages: [partial] }
+  api.sendMessage = async () => ({ thread, turnId: previous.id, live: { revision: 10, approvals: [], turn: previous } })
+  store.draft = 'First message'
+  await store.sendMessage()
+  expect(store.allTurns).toEqual([previous])
+
+  api.getThreadHistory = async () => ({ ...history(1, 0, null), turns: [previous] })
+  stream.onopen()
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([{ ...previous, status: 'recorded' }])
+
+  const next = turn(2, 'inProgress')
+  api.sendMessage = async () => ({ thread, turnId: next.id, live: { revision: 1, approvals: [], turn: next } })
+  store.draft = 'Second message'
+  expect(store.canSend).toBe(true)
+  await store.sendMessage()
+  expect(store.allTurns).toEqual([{ ...previous, status: 'recorded' }, next])
+  expect(store.active).toBe(true)
+})
+
 test('a send response from before reconnect cannot overwrite the new stream', async () => {
   const { store, stream } = await openInbox(async () => history(1, 0, null))
   stream.onopen()
@@ -1032,11 +1092,216 @@ test('a send response from before reconnect cannot overwrite the new stream', as
   api.getThreadHistory = async () => history(1, 1, null, completed)
   stream.onopen()
   await Bun.sleep(0)
-  expect(store.live).toEqual(completed)
+  expect(store.live.revision).toBe(1)
+  expect(store.live.storedTurnId).toBe('1')
+  expect(store.live.turn).toBeUndefined()
   sent.resolve({ thread, turnId: '1', live: { revision: 30, approvals: [], turn: turn(1, 'inProgress') } })
   await sending
-  expect(store.live).toEqual(completed)
+  expect(store.live.revision).toBe(1)
+  expect(store.live.storedTurnId).toBe('1')
+  expect(store.live.turn).toBeUndefined()
   expect(store.active).toBe(false)
+})
+
+test.each([false, true])('reconnect retains the current unlinked ACP reply (send response first: %s)', async (sendFirst) => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const { store, streams } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null), thread: acpThread }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  const sent = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const recover = Promise.withResolvers<ThreadHistory>()
+  const request = jest.fn<typeof api.sendMessage>(() => sent.promise)
+  api.sendMessage = request
+  store.draft = 'Prompt'
+  const sending = store.sendMessage()
+  const receipt = request.mock.calls[0]?.[5]
+  expect(receipt).toBeDefined()
+
+  const completed = { ...turn(1), unlinkedPreview: true as const, messages: [
+    { id: 'reply', role: 'assistant' as const, text: 'Completed while reconnecting' },
+  ] }
+  const recovered = { revision: 2, approvals: [], turn: completed, turnIsTransient: true as const, turnReceiptId: receipt }
+  const oldResponse = { thread: acpThread, turnId: completed.id, live: {
+    ...recovered, revision: 1, turn: turn(1, 'inProgress'),
+  } }
+  api.getThreadHistory = () => recover.promise
+  store.reconnectEvents()
+  streams[1]!.onopen()
+  if (sendFirst) {
+    sent.resolve(oldResponse)
+    await sending
+  }
+  recover.resolve({ ...history(1, 0, null, recovered), thread: acpThread })
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([completed])
+
+  if (!sendFirst) {
+    sent.resolve(oldResponse)
+    await sending
+  }
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([completed])
+  expect(store.active).toBe(false)
+})
+
+test('provider history takes over the finished reply even if a partial live snapshot arrives late', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+  const prefix = { id: 'output', role: 'assistant', text: 'Prefix' } as const
+  const saved = { ...turn(1), messages: [{ ...prefix, text: 'Prefix and final answer' }] }
+  const provisional = { approvals: [], revision: 2, turn: { ...turn(1), messages: [prefix] } }
+  const reading = Promise.withResolvers<ThreadHistory>()
+  const getThreadHistory = jest.fn(() => reading.promise)
+  api.getThreadHistory = getThreadHistory
+  stream.publish({ type: 'live', threadId: thread.id, live: provisional })
+  expect(store.allTurns[0]?.messages).toEqual([prefix])
+  expect(getThreadHistory).toHaveBeenCalledTimes(1)
+  reading.resolve({ ...history(1, 0, null, provisional), turns: [saved] })
+  await Bun.sleep(0)
+  expect(store.live).toMatchObject({ storedTurnId: saved.id })
+  expect(store.live.turn).toBeUndefined()
+  expect(store.allTurns).toEqual([saved])
+
+  stream.publish({ type: 'live', threadId: thread.id, live: provisional })
+  stream.publish({ type: 'live', threadId: thread.id, live: { approvals: [], revision: 3, turn: turn(2, 'inProgress') } })
+  expect(store.allTurns).toEqual([saved, turn(2, 'inProgress')])
+  expect(getThreadHistory).toHaveBeenCalledTimes(1)
+})
+
+test('only the latest completed Codex reply stays visible while history catches up', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+  const reading = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => reading.promise
+  const reply = { id: 'reply', role: 'assistant', text: 'Live answer' } as const
+  const first = { ...turn(1), messages: [reply] }
+  const second = { ...turn(2), messages: [{ ...reply, text: 'Second live answer' }] }
+  const running = turn(3, 'inProgress')
+  const publish = (revision: number, turn: Turn) =>
+    stream.publish({ type: 'live', threadId: thread.id, live: { revision, approvals: [], turn } })
+
+  publish(1, first)
+  publish(2, turn(2, 'inProgress'))
+  expect(store.allTurns).toEqual([first, turn(2, 'inProgress')])
+  publish(3, second)
+  publish(4, running)
+  expect(store.allTurns).toEqual([second, running])
+  const live = { revision: 4, approvals: [], turn: running }
+  reading.resolve({ ...history(1, 0, null, live), turns: [turn(2, 'inProgress'), turn(1, 'inProgress')] })
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([turn(1, 'recorded'), second, running])
+
+  const stored = { ...second, messages: [{ ...reply, text: 'Stored second answer' }] }
+  api.getThreadHistory = async () => ({ ...history(1, 0, null, live), turns: [stored, first] })
+  await store.refreshThreadHistory()
+  expect(store.allTurns).toEqual([first, stored, running])
+})
+
+test('an unmatched Codex preview is omitted from a disjoint newer history page', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+  const reading = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => reading.promise
+  const publish = (revision: number, current: Turn) =>
+    stream.publish({ type: 'live', threadId: thread.id, live: { revision, approvals: [], turn: current } })
+  const first = turn(1)
+  publish(1, first)
+  publish(2, turn(2, 'inProgress'))
+  expect(store.allTurns).toEqual([first, turn(2, 'inProgress')])
+
+  const latest = turn(14, 'inProgress')
+  publish(3, latest)
+  const page = history(4, 13, 'earlier', { revision: 3, approvals: [], turn: latest })
+  reading.resolve(page)
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([...page.turns.toReversed(), latest])
+})
+
+test('an older Codex history page keeps the preview before its known live successor', async () => {
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+  const reading = Promise.withResolvers<ThreadHistory>()
+  api.getThreadHistory = () => reading.promise
+  const previous = turn(11)
+  const next = turn(12, 'inProgress')
+  const live = { revision: 2, approvals: [], turn: next }
+  stream.publish({ type: 'live', threadId: thread.id, live: { ...live, revision: 1, turn: previous } })
+  stream.publish({ type: 'live', threadId: thread.id, live })
+  expect(store.allTurns).toEqual([previous, next])
+
+  const earlier = history(1, 10, null, live)
+  reading.resolve(earlier)
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([...earlier.turns.toReversed(), previous, next])
+})
+
+test('an ACP reply stays visible after the next turn ends until replay supplies its answer', async () => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const input = { id: 'input', role: 'user', text: 'Prompt' } as const
+  const answer = { id: 'answer', role: 'assistant', text: 'Streamed answer' } as const
+  const previous = { ...turn(1), messages: [input, answer] }
+  const firstLive = { revision: 1, approvals: [], turn: previous, turnIsTransient: true as const }
+  const { store, stream } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null, firstLive), thread: acpThread }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  expect(store.allTurns).toEqual([previous])
+
+  const next = turn(2, 'inProgress')
+  const live = { ...firstLive, revision: 2, turn: next }
+  const promptOnly = { ...turn(3, 'recorded'), messages: [input] }
+  api.getThreadHistory = async () => ({ ...history(1, 0, null, live), thread: acpThread, turns: [promptOnly],
+    replays: [{ turnId: previous.id, rowId: promptOnly.id, complete: false }],
+  })
+  stream.publish({ type: 'live', threadId: thread.id, live })
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([previous, next])
+
+  const completed = { ...next, status: 'completed' as const }
+  const completedLive = { ...live, revision: 3, turn: completed }
+  const shortened = { ...promptOnly, messages: [input, { ...answer, text: 'Streamed' }] }
+  const storedSuccessor = turn(6, 'recorded')
+  const storedLive = { revision: 3, approvals: [], storedTurnId: completed.id }
+  api.getThreadHistory = async () => ({ ...history(1, 0, null, storedLive), thread: acpThread, turns: [storedSuccessor, shortened],
+    replays: [
+      { turnId: previous.id, rowId: shortened.id, complete: true },
+      { turnId: completed.id, rowId: storedSuccessor.id, complete: true },
+    ],
+  })
+  stream.publish({ type: 'live', threadId: thread.id, live: completedLive })
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([previous, storedSuccessor])
+
+  const stored = { ...promptOnly, messages: [input, { ...answer, text: 'Stored answer' }] }
+  api.getThreadHistory = async () => ({ ...history(1, 0, null, storedLive), thread: acpThread, turns: [storedSuccessor, stored],
+    replays: [
+      { turnId: previous.id, rowId: stored.id, complete: true },
+      { turnId: completed.id, rowId: storedSuccessor.id, complete: true },
+    ],
+  })
+  await store.refreshThreadHistory()
+  expect(store.allTurns).toEqual([stored, storedSuccessor])
+})
+
+test('an unlinked ACP reply is only a live preview and leaves the agent history intact', async () => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const stored = { ...turn(1, 'recorded'), messages: [{ id: 'saved', role: 'assistant' as const, text: 'Agent history' }] }
+  const preview = { ...turn(2), unlinkedPreview: true as const, messages: [
+    { id: 'live', role: 'assistant' as const, text: 'Latest live reply' },
+  ] }
+  const live = { revision: 1, approvals: [], turn: preview, turnIsTransient: true as const }
+  const { store, stream } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null, live), thread: acpThread, turns: [stored] }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  expect(store.allTurns).toEqual([stored])
+
+  stream.publish({ type: 'live', threadId: thread.id, live })
+  expect(store.allTurns).toEqual([stored, preview])
+
+  const next = turn(3, 'inProgress')
+  const nextLive = { ...live, revision: 2, turn: next }
+  api.getThreadHistory = async () => ({ ...history(1, 0, null, nextLive), thread: acpThread, turns: [stored] })
+  stream.publish({ type: 'live', threadId: thread.id, live: nextLive })
+  await Bun.sleep(0)
+  expect(store.allTurns).toEqual([stored, next])
 })
 
 test('sending applies remote downgrades and requires a local selection for full access', async () => {
@@ -1097,12 +1362,12 @@ test('sending applies remote downgrades and requires a local selection for full 
   }
 })
 
-test('an unconfirmed draft checks the original receipt on retry instead of sending again', async () => {
+test('editing an unconfirmed message preserves the draft and checks the original receipt', async () => {
   const { store } = await openConnectedInbox(async () => history(1, 0, null))
   const receipts: string[] = []
   const lookups: string[] = []
   api.sendMessage = async (_workspace, text, _id, _files, _options, receipt) => {
-    if (text === 'edited') throw new AppError('previousMessageUnconfirmed')
+    expect(text).toBe('sample')
     if (!receipt) throw new Error('Missing receipt')
     receipts.push(receipt)
     throw new AppError('messageDeliveryUnknown')
@@ -1117,15 +1382,98 @@ test('an unconfirmed draft checks the original receipt on retry instead of sendi
   expect(store.draft).toBe('sample')
   store.draft = 'edited'
   await store.sendMessage()
-  expect(store.error).toMatchObject({ code: 'previousMessageUnconfirmed' })
-  store.draft = 'sample'
-  await store.sendMessage()
-  expect(store.draft).toBe('sample')
-  await store.sendMessage()
+  expect(store.canSend).toBe(false)
+  expect(store.canCheckDelivery).toBe(true)
+  await store.checkDelivery()
+  expect(store.deliveryPhase).toBe('unconfirmed')
+  await store.checkDelivery()
   expect(receipts).toHaveLength(1)
   expect(receipts[0]).toMatch(/^[0-9a-f]{32}$/)
   expect(lookups).toEqual([receipts[0], receipts[0]])
-  expect(store.draft).toBe('')
+  expect(store.draft).toBe('edited')
+  expect(store.canSend).toBe(true)
+})
+
+test('an expired send unlocks the composer even when the live turn finished first', async () => {
+  const timeout = new AbortController()
+  const deadline = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+  const pendingFetch = Object.assign((...[_url, init]: Parameters<typeof fetch>) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+  }), { preconnect: fetch.preconnect })
+  const fetchMessage = jest.spyOn(globalThis, 'fetch').mockImplementation(pendingFetch)
+  try {
+    const { store, stream } = await openConnectedInbox(async () => history(1, 0, null))
+    store.draft = 'sample'
+    const sending = store.sendMessage()
+    expect(fetchMessage.mock.calls[0]?.[1]?.signal).toBe(timeout.signal)
+    stream.publish({ type: 'live', threadId: thread.id, live: { revision: 1, approvals: [], turn: turn(1) } })
+    expect(store.draftSending).toBe(true)
+    timeout.abort()
+    await sending
+    expect(store.draftSending).toBe(false)
+    expect(store.canCheckDelivery).toBe(true)
+    expect(store.deliveryPhase).toBe('unconfirmed')
+  } finally {
+    fetchMessage.mockRestore()
+    deadline.mockRestore()
+  }
+})
+
+test.each([
+  ['messageReceiptMissing', 'missing', true],
+  ['messageReceiptUnverifiable', 'unverifiable', false],
+] as const)('resending after %s requires an explicit action', async (code, phase, reuseReceipt) => {
+  const send = jest.fn<typeof api.sendMessage>()
+    .mockRejectedValueOnce(new AppError('messageDeliveryUnknown'))
+    .mockResolvedValueOnce({ thread, turnId: '1', live: { approvals: [], revision: 0 } })
+  const messageReceipt = jest.fn(async () => { throw new AppError(code) })
+  const { store } = await openConnectedInbox(async () => history(1, 0, null), undefined, { sendMessage: send, messageReceipt })
+
+  store.draft = 'original'
+  await store.sendMessage()
+  store.draft = 'edited'
+  await store.checkDelivery()
+  expect(store.deliveryPhase).toBe(phase)
+  expect(store.canResend).toBe(true)
+  expect(send).toHaveBeenCalledTimes(1)
+  const originalReceiptId = send.mock.calls[0]?.[5]
+  expect(messageReceipt).toHaveBeenCalledWith({ workspaceId: workspace.id, backend: 'codex' }, originalReceiptId)
+  await store.sendOriginalAgain()
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls[1]?.[1]).toBe('original')
+  expect(send.mock.calls[1]?.[5] === originalReceiptId).toBe(reuseReceipt)
+  expect(store.draft).toBe('edited')
+})
+
+test.each(['messageReceiptMissing', 'messageReceiptUnverifiable'] as const)('keeping a draft after %s clears the receipt and preserves edits', async (code) => {
+  const send = jest.fn<typeof api.sendMessage>()
+    .mockRejectedValueOnce(new AppError('messageDeliveryUnknown'))
+    .mockResolvedValueOnce({ thread, turnId: '1', live: { approvals: [], revision: 0 } })
+  const lookup = jest.fn(async () => { throw new AppError(code) })
+  const { store } = await openConnectedInbox(async () => history(1, 0, null), undefined, {
+    sendMessage: send, messageReceipt: lookup,
+  })
+  store.draft = 'original'
+  await store.sendMessage()
+  expect(store.canKeepDraft).toBe(false)
+  store.keepDraft()
+  expect(store.deliveryPhase).toBe('unconfirmed')
+  const file = new File(['draft attachment'], 'draft.txt')
+  store.draft = 'edited'
+  store.attachFiles([file])
+  await store.checkDelivery()
+  expect(store.canKeepDraft).toBe(true)
+  store.keepDraft()
+  expect(store.deliveryPhase).toBeUndefined()
+  expect(store.canSend).toBe(true)
+  expect(store.draft).toBe('edited')
+  expect(store.draftFiles).toEqual([file])
+  expect(send).toHaveBeenCalledTimes(1)
+
+  await store.sendMessage()
+  expect(send.mock.calls[1]?.[1]).toBe('edited')
+  expect(send.mock.calls[1]?.[3]).toEqual([file])
+  expect(send.mock.calls[1]?.[5]).not.toBe(send.mock.calls[0]?.[5])
 })
 
 test('reconnect replaces a disjoint history window and its cursor', async () => {
@@ -1328,7 +1676,8 @@ test('ACP completion refreshes native history and late snapshots cannot restore 
   expect(store.allTurns).toEqual([temporary])
 
   api.getThreadHistory = async () => ({
-    ...history(1, 0, null), thread: acpThread, turns: [persisted], live: { approvals: [], revision: 2 },
+    ...history(1, 0, null), thread: acpThread, turns: [persisted],
+    live: { approvals: [], revision: 2, storedTurnId: temporary.id },
   })
   await store.refreshThreadHistory()
   expect(store.allTurns).toEqual([persisted])
@@ -1338,6 +1687,26 @@ test('ACP completion refreshes native history and late snapshots cannot restore 
   const next = turn(3, 'inProgress')
   stream.publish({ type: 'live', threadId: thread.id, live: { approvals: [], revision: 3, turnIsTransient: true, turn: next } })
   expect(store.allTurns).toEqual([persisted, next])
+})
+
+test('ACP keeps a reply absent from replay without repeatedly reading history', async () => {
+  const acpThread = { ...thread, backend: 'opencode' as const }
+  const { store } = await openConnectedInbox(
+    async () => ({ ...history(1, 0, null), thread: acpThread }),
+    '/workspaces/work/agents/opencode/threads/thread',
+  )
+  const completed = { approvals: [], revision: 2, turnIsTransient: true as const, turn: turn(1, 'interrupted') }
+  const result = { ...history(1, 0, null, completed), thread: acpThread }
+  const reading = jest.fn<() => Promise<ThreadHistory>>()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce(result)
+    .mockImplementation(() => Promise.withResolvers<ThreadHistory>().promise)
+  api.getThreadHistory = reading
+
+  await store.refreshThreadHistory()
+  await Promise.resolve()
+  expect(store.allTurns).toEqual([completed.turn])
+  expect(reading).toHaveBeenCalledTimes(2)
 })
 
 test('ACP accepts new live replies after reconnecting to a restarted server while replay is pending', async () => {
@@ -1395,6 +1764,176 @@ test('a dispatched ACP draft can be stopped before acceptance and stays a draft 
   expect(store.active).toBe(false)
   expect(store.draft).toBe('Draft to keep')
   expect(router.currentRoute.value.name).toBe('draft')
+})
+
+test('an ACP draft with an uncertain response can still be stopped and checks its original receipt', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  let receipt: string | undefined
+  const interruptThread = jest.fn(async () => {})
+  const messageReceipt = jest.fn(async () => ({ thread, turnId: 'pending', live: { revision: 2, approvals: [] } }))
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/agents/opencode/draft', {
+    sendMessage: (_scope, _text, _id, _files, _options, id) => {
+      receipt = id
+      return response.promise
+    },
+    interruptThread,
+    messageReceipt,
+  })
+  store.draft = 'keep this'
+  const sent = store.sendMessage()
+  stream.publish({
+    type: 'live', threadId: 'dispatch-only',
+    live: { revision: 1, approvals: [], pendingTurn: { id: 'pending', receiptId: receipt } },
+  })
+  response.reject(new AppError('messageDeliveryUnknown'))
+  await sent
+  expect(store.draftSending).toBe(false)
+  expect(store.canStop).toBe(true)
+  store.draft = 'edited'
+  await store.sendMessage()
+  expect(store.canStop).toBe(true)
+  expect(store.canSend).toBe(false)
+  await store.interruptThread()
+  expect(interruptThread).toHaveBeenCalledWith({ workspaceId: workspace.id, backend: 'opencode' }, 'dispatch-only', 'pending')
+  stream.publish({ type: 'live', threadId: 'dispatch-only', live: { revision: 2, approvals: [] } })
+  expect(store.canStop).toBe(false)
+  await store.checkDelivery()
+  expect(messageReceipt).toHaveBeenCalledWith({ workspaceId: workspace.id, backend: 'opencode' }, receipt)
+})
+
+test('reconnect checks the receipt of a draft that finished while offline', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.sendMessage>>>()
+  const send = jest.fn<typeof api.sendMessage>(() => response.promise)
+  const completed = { approvals: [], revision: 2, turn: turn(1) }
+  const created = { ...thread, backend: 'opencode' as const }
+  const messageReceipt = jest.fn(async () => ({ thread: created, turnId: '1', live: completed }))
+  const { store, stream, streams, router } = await openConnectedInbox(
+    async () => ({ ...history(1, 1, null, completed), thread: created }),
+    '/workspaces/work/agents/opencode/draft',
+    { sendMessage: send, messageReceipt },
+  )
+
+  store.draft = 'run'
+  const sending = store.sendMessage()
+  const receipt = send.mock.calls[0]?.[5]
+  stream.publish({
+    type: 'live', threadId: thread.id,
+    live: { approvals: [], revision: 1, pendingTurn: { id: '1', receiptId: receipt } },
+  })
+  stream.onerror()
+  response.reject(new AppError('messageDeliveryUnknown'))
+  await sending
+  expect(store.canStop).toBe(true)
+  store.reconnectEvents()
+  streams[1]!.onopen()
+  await Bun.sleep(0)
+  expect(messageReceipt).toHaveBeenCalledWith({ workspaceId: workspace.id, backend: 'opencode' }, receipt)
+  expect(messageReceipt).toHaveBeenCalledTimes(1)
+  expect(router.currentRoute.value.params.threadId).toBe(thread.id)
+  expect(store.canStop).toBe(false)
+  expect(store.deliveryPhase).toBeUndefined()
+})
+
+test('a draft receipt recovered on reconnect updates the list without reopening the chat', async () => {
+  const created = { ...thread, id: 'created' }
+  const messageReceipt = jest.fn(async () => ({ thread: created, turnId: '1', live: { revision: 1, approvals: [] } }))
+  const { store, streams, router } = await openConnectedInbox(
+    async () => history(1, 0, null),
+    '/workspaces/work/agents/codex/draft',
+    { sendMessage: async () => { throw new AppError('messageDeliveryUnknown') }, messageReceipt },
+  )
+  store.draft = 'run'
+  await store.sendMessage()
+  await store.showThreadList()
+  const stale = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
+  const fresh = Promise.withResolvers<Awaited<ReturnType<typeof api.listThreads>>>()
+  const list = jest.fn<typeof api.listThreads>().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
+  api.listThreads = list
+  store.reconnectEvents()
+  streams[1]!.onopen()
+  await Bun.sleep(0)
+
+  expect(messageReceipt).toHaveBeenCalledTimes(1)
+  expect(router.currentRoute.value.name).toBe('threads')
+  expect(store.threads).toContainEqual(created)
+  expect(store.deliveryPhase).toBeUndefined()
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(list.mock.calls[0]?.[3]?.aborted).toBe(true)
+  stale.resolve({ data: [thread], nextCursor: null })
+  await Bun.sleep(0)
+  expect(store.threads).toContainEqual(created)
+
+  fresh.resolve({ data: [{ ...created, name: 'From the agent' }, thread], nextCursor: null })
+  await Bun.sleep(0)
+  expect(store.threads[0]).toMatchObject({ id: created.id, name: 'From the agent' })
+})
+
+test('a pending receipt response cannot restore a stop target after a newer completion event', async () => {
+  const send = jest.fn<typeof api.sendMessage>().mockRejectedValue(new AppError('messageDeliveryUnknown'))
+  const lookup = Promise.withResolvers<Awaited<ReturnType<typeof api.messageReceipt>>>()
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/agents/opencode/draft', {
+    sendMessage: send, messageReceipt: () => lookup.promise,
+  })
+  store.draft = 'run'
+  await store.sendMessage()
+  const receipt = send.mock.calls[0]?.[5]
+  const checking = store.checkDelivery()
+  stream.publish({
+    type: 'live', threadId: thread.id,
+    live: { approvals: [], revision: 2, turn: turn(1), turnReceiptId: receipt },
+  })
+  lookup.resolve({
+    status: 'pending',
+    snapshot: { threadId: thread.id, live: { revision: 1, approvals: [], pendingTurn: { id: '1', receiptId: receipt } } },
+  })
+  await checking
+  expect(store.canStop).toBe(false)
+})
+
+test('draft receipt snapshots can supply and clear stop state without SSE', async () => {
+  const send = jest.fn<typeof api.sendMessage>().mockRejectedValue(new AppError('messageDeliveryUnknown'))
+  const messageReceipt = jest.fn<typeof api.messageReceipt>()
+  const { store } = await openConnectedInbox(async () => history(1, 0, null), '/workspaces/work/agents/opencode/draft', {
+    sendMessage: send, messageReceipt,
+  })
+  store.draft = 'run'
+  await store.sendMessage()
+  const receiptId = send.mock.calls[0]?.[5]
+  messageReceipt
+    .mockResolvedValueOnce({
+      status: 'pending',
+      snapshot: { threadId: thread.id, live: { revision: 1, approvals: [], pendingTurn: { id: '1', receiptId } } },
+    })
+    .mockResolvedValueOnce({ status: 'pending', snapshot: { threadId: thread.id, live: { revision: 2, approvals: [] } } })
+  await store.checkDelivery()
+  expect(store.canStop).toBe(true)
+  await store.checkDelivery()
+  expect(store.canStop).toBe(false)
+})
+
+test('a receipt captured before completion cannot override a newer history snapshot', async () => {
+  const send = jest.fn<typeof api.sendMessage>().mockRejectedValue(new AppError('messageDeliveryUnknown'))
+  const lookup = Promise.withResolvers<Awaited<ReturnType<typeof api.messageReceipt>>>()
+  let snapshot: LiveThread = { revision: 0, approvals: [] }
+  const { store, stream } = await openConnectedInbox(async () => history(1, 0, null, snapshot), undefined, {
+    sendMessage: send, messageReceipt: () => lookup.promise,
+  })
+  store.draft = 'run'
+  const sending = store.sendMessage()
+  const receiptId = send.mock.calls[0]?.[5]
+  const pending = { revision: 1, approvals: [], pendingTurn: { id: '1', receiptId } }
+  stream.publish({ type: 'live', threadId: thread.id, live: pending })
+  await sending
+  expect(store.canStop).toBe(true)
+
+  const checking = store.checkDelivery()
+  snapshot = { revision: 2, approvals: [], turn: turn(1), turnReceiptId: receiptId }
+  await store.refreshThreadHistory()
+  lookup.resolve({ status: 'pending', snapshot: { threadId: thread.id, live: pending } })
+  await checking
+  expect(store.live.turn?.status).toBe('completed')
+  expect(store.canStop).toBe(false)
+  expect(store.active).toBe(false)
 })
 
 test('a pending ACP draft can be stopped after switching agents and does not block Codex', async () => {

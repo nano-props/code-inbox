@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import type {
   ContentBlock, RequestPermissionOutcome, SessionConfigOption, SessionInfo, SessionNotification, StopReason,
@@ -8,9 +10,9 @@ import type {
 import { backendNames } from '#/shared/backends.ts'
 import type { BackendId } from '#/shared/backends.ts'
 import { AppError } from '#/shared/errors.ts'
-import type { Approval, ModelCatalog, Thread, Turn, TurnStopReason } from '#/shared/threads.ts'
+import type { Approval, ModelCatalog, Thread, ThreadHistory, Turn, TurnStopReason } from '#/shared/threads.ts'
 import type { BackendThreadEvent, ThreadBackend, TurnSnapshot } from '#/server/threads/thread-backend.ts'
-import { TurnStartRejected } from '#/server/threads/thread-backend.ts'
+import { threadHistoryPageSize, TurnStartRejected } from '#/server/threads/thread-backend.ts'
 import { lazyAgentProcess } from '#/server/threads/agent-process.ts'
 import { readAgentAttachmentText } from '#/server/threads/message-attachments.ts'
 import type { MessageContent } from '#/server/threads/message-attachments.ts'
@@ -28,6 +30,15 @@ interface AcpBackendOptions {
   includeSession?: (session: SessionInfo) => boolean
 }
 
+type Replay = NonNullable<ThreadHistory['replays']>[number]
+
+interface HistoryHandoff {
+  turnId: string
+  agentMessageId: string
+  hasReply: boolean
+  replay?: Replay
+}
+
 interface Session {
   thread: Thread
   history: Turn[]
@@ -35,9 +46,12 @@ interface Session {
   stale?: boolean
   nativeUpdatedAt?: string | null
   replay?: ReturnType<typeof replayAcpHistory>
+  historyHandoffs?: [HistoryHandoff | undefined, HistoryHandoff | undefined]
   active?: {
     turn: ReturnType<typeof createAcpTurn>
     transient?: true
+    finished: AbortController
+    interruption?: Promise<void>
     accept(): void
     permissions: Set<(outcome: RequestPermissionOutcome) => void>
   }
@@ -52,9 +66,9 @@ interface DraftCatalog {
 
 const emptyCatalog: ModelCatalog = { models: [], defaultModel: null, defaultReasoningEffort: null }
 const mimeFor = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' } as const
-const historyPageSize = 25
 const draftCatalogLifetime = 30_000
 const sessionCacheLimit = 128
+const stopConfirmationTimeout = 5_000
 
 function selection(config: SessionConfigOption[], category: string, id: string) {
   return config.find((item) => item.type === 'select' && item.category === category)
@@ -106,6 +120,20 @@ function threshold(cursor?: string) {
   return Number(cursor)
 }
 
+function matchHistoryHandoffs(history: Turn[], handoffs: NonNullable<Session['historyHandoffs']>) {
+  for (const handoff of handoffs) {
+    if (!handoff) continue
+    const messageId = 'user:' + handoff.agentMessageId
+    const candidates = history.filter(({ messages }) => messages.some(({ id, role }) => role === 'user' && id === messageId))
+    const turn = candidates.length === 1 ? candidates[0] : undefined
+    handoff.replay = turn ? {
+      turnId: handoff.turnId,
+      rowId: turn.id,
+      complete: !handoff.hasReply || turn.messages.some(({ role, text }) => role === 'assistant' && Boolean(text)),
+    } : undefined
+  }
+}
+
 export function createAcpBackend({
   backend, executable, cwd, uploadDir, listByDirectory = true, includeSession = () => true,
 }: AcpBackendOptions): ThreadBackend & { stop(): Promise<void> } {
@@ -140,6 +168,7 @@ export function createAcpBackend({
       } else if (session.active && managed(sessionId)) {
         switch (update.sessionUpdate) {
           case 'user_message_chunk':
+            session.active.turn.apply(update)
             session.active.accept()
             break
           case 'agent_message_chunk':
@@ -365,6 +394,7 @@ export function createAcpBackend({
       try {
         const result = await connection.agent.request('session/load', { sessionId: id, cwd: workspace, mcpServers: [] }, acpDeadline())
         session.history = replay.read()
+        if (session.historyHandoffs) matchHistoryHandoffs(session.history, session.historyHandoffs)
         session.thread.preview ||= session.history[0]?.messages.find(({ role }) => role === 'user')?.text ?? ''
         applyConfig(session, result?.configOptions)
         session.stale = false
@@ -393,10 +423,19 @@ export function createAcpBackend({
     session: Session, active: NonNullable<Session['active']>, status: Turn['status'], error?: string, stopReason?: TurnStopReason,
   ) {
     for (const resolve of active.permissions) resolve({ outcome: 'cancelled' })
-    const turn = { ...active.turn.snapshot(status, error), ...(stopReason && { stopReason }) }
+    const { userMessageId: agentMessageId } = active.turn
+    const turn: Turn = { ...active.turn.snapshot(status, error), ...(stopReason && { stopReason }),
+      ...(active.transient && !agentMessageId && { unlinkedPreview: true }),
+    }
     session.active = undefined
-    if (active.transient) session.stale = true
-    else session.history.push(turn)
+    if (active.transient) {
+      session.stale = true
+      const handoff: HistoryHandoff | undefined = agentMessageId ? {
+        turnId: turn.id, agentMessageId,
+        hasReply: turn.messages.some(({ role, text }) => role === 'assistant' && Boolean(text)),
+      } : undefined
+      session.historyHandoffs = [session.historyHandoffs?.[1], handoff]
+    } else session.history.push(turn)
     session.thread.updatedAt = Date.now()
     emit({ type: 'turnCompleted', threadId: session.thread.id, turn: { id: turn.id, transient: active.transient, read: () => turn } })
   }
@@ -457,10 +496,15 @@ export function createAcpBackend({
     },
     async readHistory(workspace, threadId, cursor) {
       const end = threshold(cursor)
-      const { history } = await getSession(await process.get(), workspace, threadId)
+      const { history, historyHandoffs } = await getSession(await process.get(), workspace, threadId)
       const bound = Math.min(end, history.length)
-      const start = Math.max(0, bound - historyPageSize)
-      return { data: history.slice(start, bound).reverse(), nextCursor: start ? String(start) : null, archived: false }
+      const start = Math.max(0, bound - threadHistoryPageSize)
+      const data = history.slice(start, bound).reverse()
+      const replays = historyHandoffs?.flatMap((handoff) => {
+        const replay = handoff?.replay
+        return replay && data.some(({ id }) => id === replay.rowId) ? [replay] : []
+      })
+      return { data, nextCursor: start ? String(start) : null, archived: false, replays: replays?.length ? replays : undefined }
     },
     async openThread(workspace, options, existing) {
       if (options.sandbox || options.approvalPolicy === 'never') throw new AppError('invalidApprovalPolicy')
@@ -503,7 +547,7 @@ export function createAcpBackend({
           await selectSetting('model', 'model', options.model)
           await selectSetting('thought_level', 'effort', options.effort)
           Object.assign(thread, session.thread, { preview: thread.preview })
-          return async (message) => {
+          return async (message, _onLateResponse, receiptId) => {
             const prompt = await promptContent(message, Boolean(capabilities.promptCapabilities?.image)).catch((error: unknown) => {
               throw new TurnStartRejected(error instanceof Error ? error : new Error(String(error)))
             })
@@ -515,9 +559,10 @@ export function createAcpBackend({
             const acceptance = Promise.withResolvers<TurnSnapshot>()
             const transient: true | undefined = capabilities.loadSession ? true : undefined
             let accepted = false
-            const active = {
+            const active: NonNullable<Session['active']> = {
               turn,
               transient,
+              finished: new AbortController(),
               permissions: new Set<(outcome: RequestPermissionOutcome) => void>(),
               accept() {
                 if (accepted) return
@@ -530,7 +575,7 @@ export function createAcpBackend({
             session.active = active
             const response = agent.request('session/prompt', { sessionId: threadId, prompt })
             // This notification makes the request cancellable while the receipt remains pending.
-            emit({ type: 'turnDispatched', threadId, turnId: id })
+            emit({ type: 'turnDispatched', threadId, turnId: id, receiptId })
             void response.then(
               ({ stopReason }: { stopReason: StopReason }) => {
                 active.accept()
@@ -557,7 +602,7 @@ export function createAcpBackend({
                   }
                 }
               },
-            )
+            ).catch(acceptance.reject).finally(() => active.finished.abort())
             return acceptance.promise
           }
         },
@@ -567,8 +612,21 @@ export function createAcpBackend({
       const connection = process.current()
       const active = connection?.sessions.get(threadId)?.active
       if (!connection || active?.turn.id !== turnId) return
-      await connection.agent.notify('session/cancel', { sessionId: threadId })
-      for (const resolve of active.permissions) resolve({ outcome: 'cancelled' })
+      if (active.interruption) return active.interruption
+      const deadline = new AbortController()
+      const finished = once(active.finished.signal, 'abort', { signal: deadline.signal }).then(() => {})
+      const notified = connection.agent.notify('session/cancel', { sessionId: threadId }).then(() => {
+        for (const resolve of active.permissions) resolve({ outcome: 'cancelled' })
+        return finished
+      })
+      const timeout = wait(stopConfirmationTimeout, undefined, { signal: deadline.signal, ref: false }).then(() => {
+        throw new AppError('stopUnconfirmed', 502)
+      })
+      active.interruption = Promise.race([finished, notified, timeout]).finally(() => {
+        deadline.abort()
+        active.interruption = undefined
+      })
+      return active.interruption
     },
     async renameThread() {
       throw new AppError('backendOperationUnsupported')

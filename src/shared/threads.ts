@@ -78,6 +78,8 @@ export interface TurnActivity {
 export type TurnStopReason = 'refusal' | 'max_tokens' | 'max_turn_requests'
 
 export interface Turn {
+  /** The live reply cannot be linked to any replay row by a provider ID. */
+  unlinkedPreview?: true
   id: string
   status: 'inProgress' | 'completed' | 'interrupted' | 'failed' | 'recorded'
   startedAt?: number
@@ -118,14 +120,28 @@ export type Approval = {
 export interface LiveThread {
   revision: number
   turn?: Turn
+  /** The provider has taken over history for this finished turn. */
+  storedTurnId?: string
   turnIsTransient?: true
   turnReceiptId?: string
   pendingTurn?: { id: string; receiptId?: string }
   approvals: Approval[]
 }
 
+export function activeTurnId(state: LiveThread) {
+  return state.pendingTurn?.id ?? (state.turn?.status === 'inProgress' ? state.turn.id : undefined)
+}
+
 export function hasFinishedTransientTurn(state: LiveThread) {
   return state.turnIsTransient === true && state.turn !== undefined && state.turn.status !== 'inProgress'
+}
+
+export function canUseReplayedTurn(turn: Turn, replayed: Turn) {
+  if ((turn.stopReason && turn.stopReason !== replayed.stopReason) || (turn.error && turn.error !== replayed.error)) return false
+  const answer = (entry: Turn) => entry.messages.filter(({ role }) => role === 'assistant').map(({ text }) => text).join('\n')
+  const streamed = answer(turn)
+  const stored = answer(replayed)
+  return !streamed || stored === streamed || Boolean(stored && !streamed.startsWith(stored))
 }
 
 export interface ThreadHistory {
@@ -134,12 +150,18 @@ export interface ThreadHistory {
   turns: Turn[]
   nextCursor: string | null
   live: LiveThread
+  replays?: { turnId: string; rowId: string; complete: boolean }[]
 }
 
 export interface MessageResult {
   thread: Thread
   turnId: string
   live: LiveThread
+}
+
+export type MessageReceipt = MessageResult | {
+  status: 'pending'
+  snapshot?: { threadId: string; live: LiveThread }
 }
 
 export type ThreadMutation = { threadId: string; revision: number } & (

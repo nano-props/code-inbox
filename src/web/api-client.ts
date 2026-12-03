@@ -6,7 +6,7 @@ import { workspaceFilesPath } from '#/shared/workspace-files.ts'
 import type { WorkspaceFileList, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
 import type { BuildInfo } from '#/shared/build-info.ts'
 import type { BackendAvailability, ThreadScope } from '#/shared/backends.ts'
-import type { MessageResult, ModelCatalog, ThreadListPage, SendOptions, ThreadAction, ThreadHistory, ThreadMutation } from '#/shared/threads.ts'
+import type { MessageReceipt, MessageResult, ModelCatalog, ThreadListPage, SendOptions, ThreadAction, ThreadHistory, ThreadMutation } from '#/shared/threads.ts'
 import type { Workspace, WorkspaceCatalog, WorkspaceOrderEdge } from '#/shared/workspaces.ts'
 
 export const unauthorizedEvent = 'code-inbox:unauthorized'
@@ -78,8 +78,11 @@ function inBackend(path: string, { workspaceId, backend }: ThreadScope, cursor?:
   return backendApiPath(backend) + path + '?' + params
 }
 
-function messageRequest(path: string, scope: ThreadScope, body?: object) {
-  return request<MessageResult>(inBackend(path, scope), body, { trackMessage: true })
+function messageRequest<T = MessageResult>(path: string, scope: ThreadScope, timeout: number, body?: object) {
+  return request<T>(inBackend(path, scope), body, {
+    trackMessage: true,
+    signal: AbortSignal.timeout(timeout),
+  })
 }
 
 export const api = {
@@ -124,7 +127,7 @@ export const api = {
     read<ThreadHistory>(inBackend(threadPath(id), scope, cursor), signal),
   sendMessage: (scope: ThreadScope, text: string, threadId: string | undefined, files: readonly File[], options: SendOptions, receipt?: string) => {
     if (!files.length) {
-      return messageRequest('/messages', scope, { text, threadId, ...options, receipt })
+      return messageRequest('/messages', scope, 90_000, { text, threadId, ...options, receipt })
     }
     const { model, effort, approvalPolicy, sandbox } = options
     const body = new FormData()
@@ -136,10 +139,18 @@ export const api = {
     if (sandbox) body.set('sandbox', sandbox)
     if (receipt) body.set('receipt', receipt)
     for (const file of files) body.append('files', file)
-    return messageRequest(messageAttachmentPath, scope, body)
+    return messageRequest(messageAttachmentPath, scope, 180_000, body)
   },
-  messageReceipt: (scope: ThreadScope, id: string) => messageRequest('/messages/receipts/' + encodeURIComponent(id), scope),
-  interruptThread: (scope: ThreadScope, id: string) => request(inBackend(threadPath(id) + '/interrupt', scope), {}),
+  messageReceipt: (scope: ThreadScope, id: string) => messageRequest<MessageReceipt>('/messages/receipts/' + encodeURIComponent(id), scope, 8_000),
+  async interruptThread(scope: ThreadScope, id: string, turnId: string) {
+    const signal = AbortSignal.timeout(40_000)
+    try {
+      await request(inBackend(threadPath(id) + '/interrupt', scope), { turnId }, { signal })
+    } catch (cause) {
+      if (signal.aborted) throw new AppError('stopUnconfirmed')
+      throw cause
+    }
+  },
   renameThread: (scope: ThreadScope, id: string, name: string) =>
     request<Extract<ThreadMutation, { type: 'threadRenamed' }>>(inBackend(threadPath(id) + '/name', scope), { name }),
   changeThread: (scope: ThreadScope, id: string, action: ThreadAction) =>

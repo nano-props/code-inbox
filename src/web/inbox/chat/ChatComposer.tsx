@@ -146,9 +146,9 @@ export const ChatComposer = defineComponent({
             <ModelPicker />
             <div class="contents compact:ms-auto compact:flex compact:max-w-full compact:items-center compact:gap-[inherit]">
               {inbox.activeBackend === 'codex' && <ApprovalModePicker />}
-              {inbox.active ? (
+              {inbox.canStop && (
                 <button
-                  class="send-button stop ms-auto"
+                  class={['send-button stop', inbox.active && 'ms-auto']}
                   type="button"
                   aria-label={t('stopReply')}
                   title={t('stopReply')}
@@ -156,7 +156,8 @@ export const ChatComposer = defineComponent({
                 >
                   <Square size={15} fill="currentColor" />
                 </button>
-              ) : (
+              )}
+              {!inbox.active && (
                 <button
                   class="send-button ms-auto"
                   type="submit"

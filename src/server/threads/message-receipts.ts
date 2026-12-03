@@ -1,4 +1,4 @@
-import type { Thread } from '#/shared/threads.ts'
+import type { Thread, Turn } from '#/shared/threads.ts'
 import { AppError } from '#/shared/errors.ts'
 
 export class UnconfirmedMessage extends AppError {
@@ -13,10 +13,13 @@ export class UnconfirmedMessage extends AppError {
 }
 
 type AcceptedMessage = { thread: Thread; turnId: string }
-type Receipt = { pending: Promise<AcceptedMessage> } | AcceptedMessage | { error: unknown }
+type Receipt = { pending: Promise<AcceptedMessage>; threadId?: string } | AcceptedMessage | { error: unknown }
 const recentReceiptLimit = 256
 
-export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) => void) {
+export function createMessageReceipts(
+  onUnconfirmedEvicted: (threadId: string) => void,
+  isRunning: (message: AcceptedMessage) => boolean,
+) {
   const receipts = new Map<string, Receipt>()
   const recovering = new Map<UnconfirmedMessage, Promise<void>>()
   const keyFor = (workspace: string, id: string) => workspace + '\0' + id
@@ -28,15 +31,14 @@ export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) =
 
     let settled = 0
     for (const [oldKey, receipt] of Array.from(receipts).reverse()) {
-      if ('pending' in receipt) continue
+      if ('pending' in receipt || ('thread' in receipt && isRunning(receipt))) continue
       if (++settled <= recentReceiptLimit) continue
       receipts.delete(oldKey)
       if ('error' in receipt && receipt.error instanceof UnconfirmedMessage) onUnconfirmedEvicted(receipt.error.thread.id)
     }
   }
 
-  async function result(receipt?: Receipt) {
-    if (!receipt) throw new AppError('messageDeliveryUnknown', 502)
+  async function result(receipt: Receipt) {
     if ('pending' in receipt) return receipt.pending
     if ('error' in receipt) throw receipt.error
     return receipt
@@ -63,35 +65,71 @@ export function createMessageReceipts(onUnconfirmedEvicted: (threadId: string) =
   function unconfirmed(threadId: string) {
     for (const [key, receipt] of receipts) {
       if ('error' in receipt && receipt.error instanceof UnconfirmedMessage && receipt.error.thread.id === threadId) {
-        return { key, error: receipt.error }
+        return { key, id: key.slice(key.lastIndexOf('\0') + 1), error: receipt.error }
       }
     }
   }
 
   return {
     submit,
-    read: (workspace: string, id: string) => result(receipts.get(keyFor(workspace, id))),
-    isUnconfirmed: (threadId: string) => Boolean(unconfirmed(threadId)),
-    confirmTurn(threadId: string, turnId: string, processGeneration: number) {
-      const entry = unconfirmed(threadId)
-      if (entry?.error.processGeneration === processGeneration && entry.error.previousTurnId !== turnId) {
-        receipts.set(entry.key, { thread: entry.error.thread, turnId })
+    async read(workspace: string, id: string) {
+      const receipt = receipts.get(keyFor(workspace, id))
+      if (!receipt) throw new AppError('messageReceiptMissing', 404)
+      if ('pending' in receipt) return { status: 'pending' as const, threadId: receipt.threadId }
+      if ('error' in receipt && receipt.error instanceof AppError && receipt.error.code === 'messageDeliveryUnknown'
+        && !(receipt.error instanceof UnconfirmedMessage)) {
+        throw new AppError('messageReceiptUnverifiable')
       }
+      return result(receipt)
+    },
+    associateThread(workspace: string, id: string, threadId: string) {
+      const receipt = receipts.get(keyFor(workspace, id))
+      if (receipt && 'pending' in receipt) receipt.threadId = threadId
+    },
+    hasAcceptedTurn(threadId: string, turnId: string) {
+      for (const receipt of receipts.values()) {
+        if ('thread' in receipt && receipt.thread.id === threadId && receipt.turnId === turnId) return true
+      }
+      return false
+    },
+    isUnconfirmed: (threadId: string) => Boolean(unconfirmed(threadId)),
+    confirmTurn(workspace: string, threadId: string, turnId: string, receiptId: string | undefined, processGeneration: number) {
+      if (!receiptId) return false
+      const key = keyFor(workspace, receiptId)
+      const receipt = receipts.get(key)
+      if (!receipt || !('error' in receipt) || !(receipt.error instanceof UnconfirmedMessage)) return false
+      const attempt = receipt.error
+      if (attempt.thread.id !== threadId || attempt.processGeneration !== processGeneration || attempt.previousTurnId === turnId) return false
+      receipts.set(key, { thread: attempt.thread, turnId })
+      return true
+    },
+    acceptUnconfirmed(expected: UnconfirmedMessage, turnId: string) {
+      const entry = unconfirmed(expected.thread.id)
+      if (entry?.error !== expected) return false
+      receipts.set(entry.key, { thread: expected.thread, turnId })
+      return true
     },
     async recover(
       workspace: string, threadId: string, processGeneration: number,
-      findTurn?: (receiptId: string) => Promise<string | null>,
+      findTurn: ((receiptId: string, latestOnly: boolean) => Promise<Turn | null>) | undefined,
+      onRecovered: (attempt: UnconfirmedMessage, receiptId: string, turn: Turn) => void,
     ) {
       const entry = unconfirmed(threadId)
-      if (!entry || entry.error.thread.cwd !== workspace || entry.error.processGeneration === processGeneration) return
+      if (!entry || entry.error.thread.cwd !== workspace) return
+      const sameProcess = entry.error.processGeneration === processGeneration
+      if (sameProcess && !findTurn) return
       const pending = recovering.get(entry.error)
       if (pending) return pending
       const result = (async () => {
-        const turnId = await findTurn?.(entry.key.slice(workspace.length + 1))
+        const turn = await findTurn?.(entry.id, sameProcess)
         if (unconfirmed(threadId)?.error !== entry.error) return
-        if (typeof turnId === 'string') {
-          receipts.set(entry.key, { thread: entry.error.thread, turnId })
-        } else if (turnId === null) {
+        if (turn) {
+          receipts.set(entry.key, { thread: entry.error.thread, turnId: turn.id })
+          onRecovered(entry.error, entry.id, turn)
+        } else if (sameProcess) {
+          // The original request can still be accepted by the running agent.
+          return
+        } else if (turn === null) {
           receipts.set(entry.key, { error: new AppError('messageNotAccepted') })
           await entry.error.discard?.().catch(() => {})
         } else {

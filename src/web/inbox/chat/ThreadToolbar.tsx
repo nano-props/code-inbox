@@ -1,7 +1,7 @@
 import { backendNames } from '#/shared/backends.ts'
 import { t } from '#/web/i18n/index.ts'
 import { defineComponent, nextTick, ref, watch } from 'vue'
-import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, X } from '@lucide/vue'
+import { ArrowLeft, Check, PanelLeft, PanelLeftClose, Pencil, RefreshCw, X } from '@lucide/vue'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
 import { usePreferences } from '#/web/settings/preferences-store.ts'
 
@@ -85,6 +85,17 @@ export const ThreadToolbar = defineComponent({
           <>
             {(!inbox.selectedThreadId || inbox.selectedThread) && <h1 class="truncate text-ui font-semibold" title={inbox.threadTitle}>{inbox.threadTitle}</h1>}
             {inbox.activeWorkspaceId && inbox.hasActiveBackend && <span class="shrink-0 text-inbox-xs text-muted">{backendNames[inbox.activeBackend]}</span>}
+            {(inbox.active || inbox.canStop) && inbox.connection === 'online' && (
+              <button
+                class="icon-button"
+                type="button"
+                title={t('reconnect')}
+                aria-label={t('reconnect')}
+                onClick={inbox.reconnectEvents}
+              >
+                <RefreshCw size={16} />
+              </button>
+            )}
             {inbox.canArchive && !inbox.showArchived && inbox.selectedThreadId && inbox.selectedThread && (
               <button
                 class="icon-button"
