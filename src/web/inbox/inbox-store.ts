@@ -38,12 +38,11 @@ interface Submission {
   draftTurn?: { threadId: string; streamGeneration: number; revision: number; turnId?: string }
 }
 
-interface ApprovalDecision {
+type ApprovalDecision = {
   threadKey: string
   approvalId: string
   optionId: string
-  phase: 'submitting' | 'submitted' | 'unconfirmed'
-}
+} & ({ phase: 'submitted'; confirmedAt: number } | { phase: 'submitting' | 'unconfirmed' })
 
 interface LoadedThreadList {
   rows: Thread[]
@@ -1285,7 +1284,9 @@ export const useInbox = defineStore('inbox', () => {
       if (!(cause instanceof AppError && cause.code === 'approvalResolved')) phase = 'unconfirmed'
     }
     if (approvalDecisions.get(key) !== decision) return
-    approvalDecisions.set(key, { ...decision, phase })
+    approvalDecisions.set(key, phase === 'submitted'
+      ? { ...decision, phase, confirmedAt: performance.now() }
+      : { ...decision, phase })
   }
 
   return {

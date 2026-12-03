@@ -1,11 +1,13 @@
 import { ChevronRight, LoaderCircle } from '@lucide/vue'
-import { defineComponent, ref } from 'vue'
+import { computed, defineComponent, ref, watch } from 'vue'
 import type { PropType } from 'vue'
 import type { Approval, ApprovalOption } from '#/shared/threads.ts'
 import { asError, displayError, t } from '#/web/i18n/index.ts'
 import { FileChangeList } from '#/web/inbox/chat/FileChangeList.tsx'
 import { ScrollArea } from '#/web/components/ScrollArea.tsx'
 import { useInbox } from '#/web/inbox/inbox-store.ts'
+
+const approvalRefreshDelayMs = 8_000
 
 const optionLabels = {
   allow_once: 'allowOnce',
@@ -19,6 +21,22 @@ export const ApprovalCard = defineComponent({
   setup(props) {
     const inbox = useInbox()
     const error = ref<Error>()
+    const decision = computed(() => inbox.approvalDecision(props.approval.id))
+    const showRefresh = ref(false)
+
+    watch(decision, (current, _, onCleanup) => {
+      showRefresh.value = current?.phase === 'unconfirmed'
+      if (current?.phase !== 'submitted') return
+
+      const remaining = current.confirmedAt + approvalRefreshDelayMs - performance.now()
+      if (remaining <= 0) {
+        showRefresh.value = true
+        return
+      }
+
+      const timer = setTimeout(() => { showRefresh.value = true }, remaining)
+      onCleanup(() => clearTimeout(timer))
+    }, { immediate: true })
 
     async function decide(optionId: string) {
       error.value = undefined
@@ -31,8 +49,8 @@ export const ApprovalCard = defineComponent({
 
     return () => {
       const { approval } = props
-      const decision = inbox.approvalDecision(approval.id)
-      const submitting = decision?.phase === 'submitting'
+      const current = decision.value
+      const submitting = current?.phase === 'submitting'
       return (
         <div class="mb-2 rounded-panel border border-warning-border bg-warning-surface px-[0.65rem] py-[0.55rem] text-ui">
           <strong class="text-warning-text">{t(approval.kind)}</strong>
@@ -74,18 +92,18 @@ export const ApprovalCard = defineComponent({
             </>
           ) : approval.reason && <p class="my-[0.2rem] wrap-anywhere">{approval.reason}</p>}
           {error.value && <p class="mt-[0.4rem] wrap-anywhere text-danger-text" role="alert">{displayError(error.value)}</p>}
-          <p class={decision && !submitting ? 'mt-[0.4rem] text-muted' : 'sr-only'} role="status">
-            {decision && t(submitting ? 'submittingApproval' : decision.phase === 'submitted' ? 'approvalSubmitted' : 'approvalUnconfirmed')}
+          <p class={current && !submitting ? 'mt-[0.4rem] text-muted' : 'sr-only'} role="status">
+            {current && t(submitting ? 'submittingApproval' : current.phase === 'submitted' ? 'approvalSubmitted' : 'approvalUnconfirmed')}
           </p>
           <div class="approval-actions mt-[0.4rem] flex flex-wrap justify-end gap-[0.35rem]">
-            {decision && !submitting && (
+            {showRefresh.value && (
               <button type="button" class="quiet-button" onClick={() => window.location.reload()}>
                 {t('refreshPage')}
               </button>
             )}
             {approval.options.map(({ id, kind, label }) => {
               const action = t(optionLabels[kind])
-              const pending = submitting && decision.optionId === id
+              const pending = submitting && current.optionId === id
               return (
                 <button
                   key={id}
@@ -93,7 +111,7 @@ export const ApprovalCard = defineComponent({
                   class={kind === 'allow_once' ? 'small-primary' : 'quiet-button'}
                   aria-busy={pending || undefined}
                   aria-disabled={pending || undefined}
-                  disabled={Boolean(decision) && !pending}
+                  disabled={Boolean(current) && !pending}
                   onClick={() => void decide(id)}
                 >
                   {pending && <LoaderCircle class="me-1.5 flex-none motion-safe:animate-spin" size={14} aria-hidden="true" />}
