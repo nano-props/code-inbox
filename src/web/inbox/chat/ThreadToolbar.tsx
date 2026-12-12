@@ -38,7 +38,7 @@ export const ThreadToolbar = defineComponent({
       if ((await inbox.renameThread(name.value.trim())) && version === inbox.navigation) finishRename()
     }
 
-    const headingClass = 'chat-heading flex h-(--toolbar-height) flex-none items-center gap-[0.45rem] border-b border-b-line bg-raised px-[0.65rem]'
+    const headingClass = 'pane-header bg-raised'
     return () => props.starting ? <header class={headingClass} aria-hidden="true" /> : (
       <header class={headingClass}>
         <button

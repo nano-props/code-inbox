@@ -5,9 +5,20 @@
 }
 
 .shell {
+  --toolbar-height: 2.5rem;
+  --pane-header-height: max(var(--toolbar-height), var(--touch-target-size, 0px) + 2px);
   --sidebar-open: 1;
   grid-template-columns: minmax(0, calc(var(--sidebar-width) * var(--sidebar-open))) minmax(0, 1fr);
   transition: --sidebar-open var(--motion-pane) var(--motion-ease);
+}
+.pane-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.45rem;
+  block-size: var(--pane-header-height);
+  padding-inline: 0.65rem;
+  border-block-end: 1px solid var(--line);
 }
 .sidebar-collapsed {
   --sidebar-open: 0;
@@ -55,7 +66,7 @@
 
 .chat-transcript-ready {
   /* Leave room for pagination and the floating actions when the composer grows. */
-  min-height: min(9rem, max(0px, calc(100% - var(--toolbar-height) - 3rem)));
+  min-height: min(9rem, max(0px, calc(100% - var(--pane-header-height) - 3rem)));
 }
 
 @media (max-width: 680px) {

@@ -17,7 +17,6 @@
   --input-border: var(--goblin-border-strong);
   --primary: var(--goblin-action-primary);
   --radius: 0.5rem;
-  --toolbar-height: 2.5rem;
   --transcript-inset: clamp(0.85rem, 4vw, 2rem);
   --motion-fast: 120ms;
   --motion-overlay: 180ms;
@@ -305,9 +304,6 @@ html[data-theme='dark'] .sidebar-action-trigger {
 @media (max-width: 680px), (pointer: coarse) {
   :root {
     --touch-target-size: 44px;
-  }
-  .chat-heading {
-    min-height: calc(var(--touch-target-size) + 2px);
   }
   .chat .icon-button,
   .settings .icon-button,
