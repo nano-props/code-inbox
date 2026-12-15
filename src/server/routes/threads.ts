@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { readJsonObject } from '#/server/routes/json-body.ts'
 import type { createSessionAuth } from '#/server/sessions/session-auth.ts'
 import { threadEventStream } from '#/server/threads/thread-event-stream.ts'
 import type { ThreadService } from '#/server/threads/thread-service.ts'
@@ -52,9 +53,9 @@ export function threadRoutes(
   })
   routes.post('/messages', async (c) => {
     c.header(messageResultHeader, 'known')
-    const body = await c.req.json().catch(() => null)
+    const body = await readJsonObject(c)
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
-    if (!text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
+    if (!body || !text || text.length > 32_000 || (body.threadId !== undefined && typeof body.threadId !== 'string')) {
       throw new AppError('invalidMessage')
     }
     const options = messageOptions(body.model, body.effort, body.approvalPolicy, body.sandbox)
@@ -91,13 +92,13 @@ export function threadRoutes(
     return c.json(await threadService.messageReceipt(requestWorkspace(c).path, id))
   })
   routes.post('/threads/:threadId/interrupt', async (c) => {
-    const { turnId } = await c.req.json().catch(() => null) ?? {}
+    const { turnId } = await readJsonObject(c) ?? {}
     if (typeof turnId !== 'string' || !turnId) throw new AppError('invalidMessage')
     await threadService.interruptThread(requestWorkspace(c).path, c.req.param('threadId'), turnId)
     return c.json({ ok: true })
   })
   routes.post('/threads/:threadId/name', async (c) => {
-    const body = await c.req.json().catch(() => null)
+    const body = await readJsonObject(c)
     const name = typeof body?.name === 'string' ? body.name.trim() : ''
     if (!name || name.length > 120) throw new AppError('invalidTitle')
     return c.json(await threadService.renameThread(requestWorkspace(c).path, c.req.param('threadId'), name))
@@ -108,7 +109,7 @@ export function threadRoutes(
     })
   }
   routes.post('/threads/:threadId/approval', async (c) => {
-    const body = await c.req.json().catch(() => null)
+    const body = await readJsonObject(c)
     if (typeof body?.id !== 'string' || typeof body.optionId !== 'string') {
       throw new AppError('invalidApproval')
     }

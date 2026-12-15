@@ -7,6 +7,7 @@ import { execa } from 'execa'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { getMimeType } from 'hono/utils/mime'
+import { readJsonObject } from '#/server/routes/json-body.ts'
 import { AppError } from '#/shared/errors.ts'
 import type { Workspace } from '#/shared/workspaces.ts'
 import type { WorkspaceFile, WorkspaceFileTextPreview } from '#/shared/workspace-files.ts'
@@ -265,7 +266,7 @@ export function workspaceFileRoutes(getWorkspace: (id: string) => Workspace | un
     return workspace.path
   }
   async function requestPath(c: Context, allowRoot = false) {
-    const body = await c.req.json().catch(() => null)
+    const body = await readJsonObject(c)
     return filePath(body?.path, allowRoot)
   }
 
