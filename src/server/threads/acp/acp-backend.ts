@@ -5,7 +5,7 @@ import { extname } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import type {
-  ContentBlock, RequestPermissionOutcome, SessionConfigOption, SessionInfo, SessionNotification, StopReason,
+  ContentBlock, RequestPermissionOutcome, SessionConfigOption, SessionInfo, SessionNotification, SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable'
 import { backendNames } from '#/shared/backends.ts'
 import type { BackendId } from '#/shared/backends.ts'
@@ -20,14 +20,16 @@ import { acpDeadline, startAcpClient } from '#/server/threads/acp/acp-client.ts'
 import { createAcpTurn, replayAcpHistory, toolActivity } from '#/server/threads/acp/acp-turn.ts'
 
 type AcpBackendId = Exclude<BackendId, 'codex'>
+type Meta = Record<string, unknown> | null | undefined
 
-interface AcpBackendOptions {
+export interface AcpBackendOptions {
   backend: AcpBackendId
   executable: string
   cwd: string
   uploadDir: string
   listByDirectory?: boolean
   includeSession?: (session: SessionInfo) => boolean
+  userMessageIdFromMeta?: { update(meta: Meta): unknown; prompt(meta: Meta): unknown }
 }
 
 type Replay = NonNullable<ThreadHistory['replays']>[number]
@@ -120,6 +122,11 @@ function threshold(cursor?: string) {
   return Number(cursor)
 }
 
+function metaId(read: ((meta: Meta) => unknown) | undefined, meta: Meta) {
+  const id = read?.(meta)
+  return typeof id === 'string' ? id : undefined
+}
+
 function matchHistoryHandoffs(history: Turn[], handoffs: NonNullable<Session['historyHandoffs']>) {
   for (const handoff of handoffs) {
     if (!handoff) continue
@@ -135,11 +142,17 @@ function matchHistoryHandoffs(history: Turn[], handoffs: NonNullable<Session['hi
 }
 
 export function createAcpBackend({
-  backend, executable, cwd, uploadDir, listByDirectory = true, includeSession = () => true,
+  backend, executable, cwd, uploadDir, listByDirectory = true, includeSession = () => true, userMessageIdFromMeta,
 }: AcpBackendOptions): ThreadBackend & { stop(): Promise<void> } {
   let managed: (threadId: string) => boolean = () => false
   let emit: (event: BackendThreadEvent) => void = () => {}
   let disconnected = () => {}
+
+  function withUserMessageId(update: SessionUpdate): SessionUpdate {
+    if (update.sessionUpdate !== 'user_message_chunk' || update.messageId) return update
+    const messageId = metaId(userMessageIdFromMeta?.update, update._meta)
+    return messageId ? { ...update, messageId } : update
+  }
 
   function summary({ sessionId, cwd, title, updatedAt }: SessionInfo): Thread {
     return { backend, id: sessionId, cwd, name: title, preview: '', updatedAt: Date.parse(updatedAt ?? '') || 0 }
@@ -150,9 +163,10 @@ export function createAcpBackend({
     const loads = new Map<string, Promise<Session>>()
     const draftCatalogs = new Map<string, DraftCatalog>()
 
-    function onUpdate({ sessionId, update }: SessionNotification) {
+    function onUpdate({ sessionId, update: received }: SessionNotification) {
       const session = sessions.get(sessionId)
       if (!session) return
+      const update = withUserMessageId(received)
       if (update.sessionUpdate === 'config_option_update') applyConfig(session, update.configOptions)
       if (update.sessionUpdate === 'session_info_update') {
         const title = update.title
@@ -577,7 +591,9 @@ export function createAcpBackend({
             // This notification makes the request cancellable while the receipt remains pending.
             emit({ type: 'turnDispatched', threadId, turnId: id, receiptId })
             void response.then(
-              ({ stopReason }: { stopReason: StopReason }) => {
+              ({ stopReason, _meta }) => {
+                const userMessageId = metaId(userMessageIdFromMeta?.prompt, _meta)
+                if (userMessageId) turn.linkUserMessage(userMessageId)
                 active.accept()
                 switch (stopReason) {
                   case 'end_turn': complete(session, active, 'completed'); break

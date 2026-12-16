@@ -98,6 +98,7 @@ export function createAcpTurn(id: string, uploadDir: string, user?: Message) {
   return {
     id, apply, snapshot,
     get userMessageId() { return userMessageId },
+    linkUserMessage(messageId: string) { userMessageId ??= messageId },
   }
 }
 

@@ -6,6 +6,7 @@ import { createAcpBackend } from '#/server/threads/acp/acp-backend.ts'
 import { createThreadService } from '#/server/threads/thread-service.ts'
 import { openAttachmentStore } from '#/server/threads/message-attachments.ts'
 import { replayAcpHistory } from '#/server/threads/acp/acp-turn.ts'
+import { devinUserMessageIdFromMeta } from '#/server/startup/agent-quirks.ts'
 
 let cleanup: (() => Promise<void>) | undefined
 afterEach(async () => {
@@ -35,6 +36,7 @@ const sessions = new Set(['external'])
 const pending = new Map()
 const prompts = new Map()
 const followups = new Set()
+const devinPrompts = new Set()
 const repeatedPrompts = new Map()
 const permissionReplies = new Map()
 let nextSessionId = 0
@@ -126,6 +128,13 @@ for await (const line of createInterface({ input: process.stdin })) {
           replay(sessionId, 'agent', existsSync('short-reply') ? 'Streamed' : 'Canonical reply')
         }
       }
+      if (devinPrompts.has(sessionId)) {
+        send({ method: 'session/update', params: { sessionId, update: {
+          sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'devin' },
+          _meta: { 'cognition.ai/clientMessageId': 'devin-user' },
+        } } })
+        replay(sessionId, 'agent', 'Devin reply')
+      }
       if (followups.has(sessionId) && !existsSync('omit-reply')) {
         replay(sessionId, 'user', 'follow-up', 'follow-up-user')
         replay(sessionId, 'agent', 'Follow-up reply')
@@ -155,6 +164,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         replay(sessionId, 'user', text, 'normalized-user')
         replay(sessionId, 'agent', 'Streamed reply')
         respond({ stopReason: 'end_turn' })
+      } else if (text === 'devin') {
+        devinPrompts.add(sessionId)
+        replay(sessionId, 'agent', 'Devin reply')
+        respond({ stopReason: 'end_turn', _meta: { 'cognition.ai/userMessageId': 'devin-user' } })
       } else if (text === 'follow-up') {
         followups.add(sessionId)
         replay(sessionId, 'user', text, 'follow-up-user')
@@ -201,6 +214,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const backend = createAcpBackend({
     backend: 'opencode', executable, cwd: workspace, uploadDir: storage.directory,
     includeSession: ({ sessionId }) => sessionId !== 'child',
+    userMessageIdFromMeta: devinUserMessageIdFromMeta,
   })
   stopAgent = backend.stop
   const service = createThreadService(backend, storage)
@@ -397,6 +411,25 @@ test('ACP replaces the completed live view with the history supplied by the agen
   expect(history.live).toMatchObject({ storedTurnId: turnId, turnReceiptId: 'original' })
   expect(service.live(thread.id).turn).toBeUndefined()
   expect(await service.messageReceipt(workspace, 'original')).toMatchObject({ turnId })
+})
+
+test('ACP links a reply to its replay through message IDs read from _meta', async () => {
+  const { service, workspace } = await fixture()
+  const completed = Promise.withResolvers<void>()
+  const unsubscribe = service.subscribe(workspace, (event) => {
+    if (event.type === 'live' && service.live(event.threadId).turn?.status === 'completed') completed.resolve()
+  })
+  const { thread, turnId } = await service.sendMessage(workspace, undefined, 'devin', [], {}, 'devin-receipt')
+  await completed.promise
+  unsubscribe()
+  expect(service.live(thread.id).turn?.unlinkedPreview).toBeUndefined()
+
+  const history = await service.getThreadHistory(workspace, thread.id)
+  expect(history.turns).toHaveLength(1)
+  expect(history.turns[0]).toMatchObject({ messages: [{ id: 'user:devin-user', text: 'devin' }, { text: 'Devin reply' }] })
+  expect(history.replays).toEqual([{ turnId, rowId: history.turns[0].id, complete: true }])
+  expect(history.live).toMatchObject({ storedTurnId: turnId })
+  expect(history.live.turn).toBeUndefined()
 })
 
 test.each([['new session', undefined], ['existing session', 'external']] as const)('ACP preserves a cancelled turn absent from replay (%s)', async (_label, session) => {

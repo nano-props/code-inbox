@@ -7,6 +7,7 @@ import { createSessionAuth } from '#/server/sessions/session-auth.ts'
 import { getBuildInfo } from '#/server/startup/build-info.ts'
 import { findAgentExecutable } from '#/server/threads/agent-process.ts'
 import { createAcpBackend } from '#/server/threads/acp/acp-backend.ts'
+import { devinUserMessageIdFromMeta } from '#/server/startup/agent-quirks.ts'
 import { createCodexClient } from '#/server/threads/codex-client.ts'
 import { loadServerConfig } from '#/server/startup/config.ts'
 import { createCodexBackend } from '#/server/threads/codex-backend.ts'
@@ -33,6 +34,7 @@ export async function startServer() {
   const devin = createAcpBackend({
     backend: 'devin', executable: executables.devin, cwd: workspace, uploadDir: attachments.directory,
     listByDirectory: false,
+    userMessageIdFromMeta: devinUserMessageIdFromMeta,
   })
   const threadServices = new Map<BackendId, ThreadService>([
     ['codex', createThreadService(createCodexBackend(codex, attachments.directory), attachments)],
