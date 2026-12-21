@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -339,16 +339,10 @@ test('ACP reports an ignored stop and still accepts a later cancellation', async
     void sending.catch(() => {})
     const { threadId, turnId } = await dispatch.promise
     await expect(service.interruptThread(workspace, threadId, 'previous-turn')).resolves.toBeUndefined()
-    jest.useFakeTimers()
-    try {
-      const startedAt = Date.now()
-      const stopping = service.interruptThread(workspace, threadId, turnId)
-      jest.advanceTimersToNextTimer()
-      await expect(stopping).rejects.toMatchObject({ code: 'stopUnconfirmed' })
-      expect(Date.now() - startedAt).toBe(5_000)
-    } finally {
-      jest.useRealTimers()
-    }
+    // Bun 1.5 fake timers don't advance node:timers/promises.
+    const startedAt = performance.now()
+    await expect(service.interruptThread(workspace, threadId, turnId)).rejects.toMatchObject({ code: 'stopUnconfirmed' })
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(4_990)
     expect(service.live(threadId).pendingTurn?.id).toBe(turnId)
     await expect(service.sendMessage(workspace, threadId, 'next', [], {}, 'next')).rejects.toMatchObject({ code: 'replyRunning' })
     await service.interruptThread(workspace, threadId, turnId)
@@ -356,7 +350,7 @@ test('ACP reports an ignored stop and still accepts a later cancellation', async
   } finally {
     unsubscribe()
   }
-})
+}, 10_000)
 
 test('ACP gives each live turn its own identity even when the agent omits a cancelled turn from replay', async () => {
   const { service, workspace } = await fixture()

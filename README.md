@@ -4,7 +4,7 @@ Code Inbox for AI Agents.
 
 ## Quick start
 
-Code Inbox runs on Linux and macOS. Install Bun 1.4.5 or later and the agent CLI you want to use. Sign in on the server with
+Code Inbox runs on Linux and macOS. Install Bun 1.5.0 or later and the agent CLI you want to use. Sign in on the server with
 `codex login`, `opencode auth login`, or the Devin CLI sign-in flow.
 
 ```sh

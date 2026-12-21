@@ -20,8 +20,7 @@ export async function loadServerConfig() {
     throw new Error('Invalid INBOX_ATTACHMENT_STORAGE_MIB')
   }
 
-  // Bun mounts an embedded directory under its basename in the compiled executable.
-  const webRoot = resolve(import.meta.dirname, Bun.embeddedFiles.length ? 'web' : '../../../dist/web')
+  const webRoot = resolve(import.meta.dirname, '../../../dist/web')
 
   return {
     host, port, workspace, dataDir, attachmentStorageBytes, webRoot,

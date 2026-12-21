@@ -14,13 +14,13 @@ if (!webIndex?.isFile()) throw new Error('Build the frontend first with bun run 
 const executable = 'dist/code-inbox'
 const result = await Bun.build({
   entrypoints: ['src/server/cli.ts'],
-  target: 'bun',
-  minify: true,
+  root,
   define: {
     __BUILD_COMMIT__: JSON.stringify(readSourceCommit()),
     __BUILD_PACKAGE_METADATA__: JSON.stringify(packageMetadata),
   },
   compile: {
+    aot: true,
     outfile: executable,
     assets: ['dist/web'],
     autoloadDotenv: false,
@@ -29,4 +29,5 @@ const result = await Bun.build({
 })
 
 if (!result.success) throw new AggregateError(result.logs, 'code-inbox executable build failed')
-console.log(`Built ${executable} with embedded frontend assets`)
+for (const log of result.logs) console.warn(log)
+console.log(`Built ${executable} with Bun AOT and embedded frontend assets`)
